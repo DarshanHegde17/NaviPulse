@@ -55,6 +55,11 @@
             padding: 12px 0; font-size: 13px; outline: none;
         }
         .search-box input::placeholder { color: #666; }
+        .search-box button {
+            border: none; background: #ff6a00; color: #fff;
+            border-radius: 8px; padding: 7px 12px; font-size: 12px;
+            font-weight: 600; cursor: pointer;
+        }
 
         .live-badge {
             display: flex; align-items: center; gap: 8px;
@@ -192,6 +197,7 @@
                 <div class="search-box">
                     <i class="fa-solid fa-magnifying-glass"></i>
                     <input type="text" id="flightSearch" placeholder="Search callsign (e.g. AIC123, INDIGO…)" autocomplete="off">
+                    <button type="button" id="flightSearchBtn">Track</button>
                 </div>
                 <div class="live-badge" id="liveBadge">
                     <span class="pulse-dot" id="liveDot"></span>

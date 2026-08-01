@@ -121,6 +121,11 @@ class API {
         return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.TRAINS_TRACK}?${qs}`);
     }
 
+    static async trackFlight(callsign) {
+        const qs = new URLSearchParams({ callsign: String(callsign) });
+        return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.FLIGHTS_TRACK}?${qs}`);
+    }
+
     static async getAirportPhotos(iata, name = '', city = '') {
         const qs = new URLSearchParams({ iata, name, city });
         return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.AIRPORT_PHOTOS}?${qs}`);

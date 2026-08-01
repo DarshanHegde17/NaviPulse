@@ -20,6 +20,7 @@
     let markersLayer;
     let flightsByIcao = new Map();
     let selectedIcao = null;
+    let routeLine = null;
     let refreshTimer = null;
     let currentRegion = 'india';
     let loading = false;
@@ -149,10 +150,16 @@
         });
     }
 
-    function selectFlight(icao24) {
+    function selectFlight(icao24, enrich = true) {
         selectedIcao = icao24;
         const f = flightsByIcao.get(icao24);
         if (!f) return;
+
+        // Clear existing route line if any
+        if (routeLine) {
+            map.removeLayer(routeLine);
+            routeLine = null;
+        }
 
         $('detailCallsign').textContent = f.callsign || f.icao24.toUpperCase();
         $('detailCountry').textContent = f.airline || f.originCountry || '—';
@@ -162,8 +169,8 @@
             : '<span class="status-pill air">In flight</span>';
 
         const extraRows = [];
-        if (f.airline) {
-            extraRows.push(`<div class="detail-row"><span class="label">Airline</span><span class="value">${f.airline}</span></div>`);
+        if (f.airline || f.airlineName) {
+            extraRows.push(`<div class="detail-row"><span class="label">Airline</span><span class="value">${f.airline || f.airlineName}</span></div>`);
         }
         if (f.registration) {
             extraRows.push(`<div class="detail-row"><span class="label">Registration</span><span class="value">${f.registration}</span></div>`);
@@ -172,8 +179,20 @@
             extraRows.push(`<div class="detail-row"><span class="label">Aircraft</span><span class="value">${f.aircraftType}</span></div>`);
         }
 
+        // Add Source and Destination rows if available
+        const srcVal = f.sourceName && f.sourceName !== '—'
+            ? `<strong style="color:#ff6a00">${f.source}</strong><br><small style="color:#888;font-size:11px">${f.sourceName}</small>`
+            : (f.source || '—');
+        const destVal = f.destinationName && f.destinationName !== '—'
+            ? `<strong style="color:#ff6a00">${f.destination}</strong><br><small style="color:#888;font-size:11px">${f.destinationName}</small>`
+            : (f.destination || '—');
+
         $('detailBody').innerHTML = `
             <div class="detail-row"><span class="label">Status</span><span class="value">${status}</span></div>
+            <div class="detail-row"><span class="label">From</span><span class="value" style="text-align:right">${srcVal}</span></div>
+            <div class="detail-row"><span class="label">To</span><span class="value" style="text-align:right">${destVal}</span></div>
+            <div class="detail-row"><span class="label">Dep Time</span><span class="value">${f.depTime || '—'}</span></div>
+            <div class="detail-row"><span class="label">Arr Time</span><span class="value">${f.arrTime || '—'}</span></div>
             <div class="detail-row"><span class="label">ICAO24</span><span class="value">${(f.icao24 || '').toUpperCase()}</span></div>
             ${extraRows.join('')}
             <div class="detail-row"><span class="label">Country</span><span class="value">${f.originCountry || '—'}</span></div>
@@ -188,10 +207,54 @@
         $('detailPanel').classList.add('open');
         renderMarkers([...flightsByIcao.values()]);
         map.panTo([f.lat, f.lon], { animate: true });
+
+        // If coordinates for source and destination are available, draw a dotted route line
+        if (f.sourceCoords && f.destCoords) {
+            const points = [
+                [f.sourceCoords.lat, f.sourceCoords.lng],
+                [f.lat, f.lon],
+                [f.destCoords.lat, f.destCoords.lng]
+            ];
+            routeLine = L.polyline(points, {
+                color: '#ff6a00',
+                weight: 2,
+                dashArray: '5, 8',
+                opacity: 0.8
+            }).addTo(map);
+        }
+
+        // Enrich call
+        if (enrich && f.callsign) {
+            API.trackFlight(f.callsign)
+                .then((live) => {
+                    if (!live || selectedIcao !== icao24) return;
+                    const updatedFlight = {
+                        ...f,
+                        source: live.source,
+                        sourceName: live.sourceName,
+                        destination: live.destination,
+                        destinationName: live.destinationName,
+                        depTime: live.depTime,
+                        arrTime: live.arrTime,
+                        airlineName: live.airline,
+                        sourceCoords: live.sourceCoords,
+                        destCoords: live.destCoords
+                    };
+                    flightsByIcao.set(icao24, updatedFlight);
+                    selectFlight(icao24, false);
+                })
+                .catch((err) => {
+                    console.warn("Flight enrichment failed", err);
+                });
+        }
     }
 
     function closeDetail() {
         selectedIcao = null;
+        if (routeLine) {
+            map.removeLayer(routeLine);
+            routeLine = null;
+        }
         $('detailPanel').classList.remove('open');
         renderMarkers([...flightsByIcao.values()]);
     }
@@ -277,6 +340,10 @@
         search.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') searchFlights(search.value);
         });
+        const searchBtn = $('flightSearchBtn');
+        if (searchBtn) {
+            searchBtn.addEventListener('click', () => searchFlights(search.value));
+        }
     }
 
     document.addEventListener('DOMContentLoaded', () => {

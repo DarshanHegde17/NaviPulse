@@ -19,6 +19,7 @@ const API_CONFIG = {
             PLACES_NEARBY: '/routes/places/nearby',
             AIRPORT_FLIGHTS: '/routes/airport/flights',
             FLIGHTS_LIVE: '/routes/flights/live',
+            FLIGHTS_TRACK: '/routes/flights/track',
             TRAINS_LIVE: '/routes/trains/live',
             TRAINS_TRACK: '/routes/trains/track',
             AIRPORT_PHOTOS: '/routes/airport/photos',

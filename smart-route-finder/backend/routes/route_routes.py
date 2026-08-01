@@ -1225,6 +1225,203 @@ def _fetch_opensky_states(bbox):
         return None, str(exc)
 
 
+# Predefined coordinates for major Indian and international airports to avoid over-querying Aviationstack
+AIRPORT_COORDS = {
+    # Indian Airports
+    'DEL': (28.5562, 77.1000, 'Indira Gandhi International Airport, New Delhi'),
+    'BOM': (19.0896, 72.8656, 'Chhatrapati Shivaji Maharaj International Airport, Mumbai'),
+    'BLR': (13.1986, 77.7066, 'Kempegowda International Airport, Bengaluru'),
+    'HYD': (17.2403, 78.4294, 'Rajiv Gandhi International Airport, Hyderabad'),
+    'MAA': (12.9941, 80.1709, 'Chennai International Airport, Chennai'),
+    'CCU': (22.6547, 88.4467, 'Netaji Subhas Chandra Bose International Airport, Kolkata'),
+    'GOI': (15.3808, 73.8314, 'Dabolim Airport, Goa'),
+    'COK': (10.1520, 76.4019, 'Cochin International Airport, Kochi'),
+    'TRV': (8.4821, 76.9200, 'Trivandrum International Airport, Thiruvananthapuram'),
+    'AMD': (23.0772, 72.6347, 'Sardar Vallabhbhai Patel International Airport, Ahmedabad'),
+    'PNQ': (18.5822, 73.9197, 'Pune Airport, Pune'),
+    'NAG': (21.0922, 79.0582, 'Dr. Babasaheb Ambedkar International Airport, Nagpur'),
+    'JAI': (26.8242, 75.8122, 'Jaipur International Airport, Jaipur'),
+    'LKO': (26.7606, 80.8893, 'Chaudhary Charan Singh International Airport, Lucknow'),
+    'VNS': (25.4497, 82.8595, 'Lal Bahadur Shastri International Airport, Varanasi'),
+    'PAT': (25.5913, 85.0879, 'Jay Prakash Narayan Airport, Patna'),
+    'GAU': (26.1061, 91.5859, 'Lokpriya Gopinath Bordoloi International Airport, Guwahati'),
+    'IXR': (23.3142, 85.3218, 'Birsa Munda Airport, Ranchi'),
+    'BBI': (20.2444, 85.8178, 'Biju Patnaik International Airport, Bhubaneswar'),
+    'IXC': (30.6733, 76.7885, 'Chandigarh Airport, Chandigarh'),
+    'SXR': (33.9873, 74.7741, 'Sheikh ul-Alam International Airport, Srinagar'),
+    'IXL': (34.1359, 77.5465, 'Kushok Bakula Rimpochee Airport, Leh'),
+    'IXB': (26.6812, 88.3286, 'Bagdogra Airport, Bagdogra'),
+    'IXZ': (11.6410, 92.7297, 'Veer Savarkar International Airport, Port Blair'),
+    'ATQ': (31.7096, 74.7973, 'Sri Guru Ram Dass Jee International Airport, Amritsar'),
+    'IXE': (12.9613, 74.8892, 'Mangalore International Airport, Mangaluru'),
+    'HBX': (15.3617, 75.0849, 'Hubballi Airport, Hubballi'),
+    'MYQ': (12.2300, 76.6540, 'Mysuru Airport, Mysuru'),
+    'BDQ': (22.3360, 73.2200, 'Vadodara Airport, Vadodara'),
+    'STV': (21.1150, 72.7410, 'Surat Airport, Surat'),
+    'RAJ': (22.3090, 70.7790, 'Rajkot Airport, Rajkot'),
+    'BHO': (23.2878, 77.3378, 'Raja Bhoj Airport, Bhopal'),
+    'IDR': (22.7220, 75.8010, 'Devi Ahilya Bai Holkar Airport, Indore'),
+    
+    # Major Global Airports
+    'JFK': (40.6413, -73.7781, 'John F. Kennedy International Airport, New York'),
+    'LHR': (51.4700, -0.4543, 'London Heathrow Airport, London'),
+    'DXB': (25.2532, 55.3657, 'Dubai International Airport, Dubai'),
+    'SIN': (1.3644, 103.9915, 'Singapore Changi Airport, Singapore'),
+    'CDG': (49.0097, 2.5479, 'Charles de Gaulle Airport, Paris'),
+    'FRA': (50.0379, 8.5622, 'Frankfurt Airport, Frankfurt'),
+    'AMS': (52.3105, 4.7683, 'Amsterdam Airport Schiphol, Amsterdam'),
+    'HND': (35.5494, 139.7798, 'Tokyo Haneda Airport, Tokyo'),
+    'NRT': (35.7720, 140.3929, 'Narita International Airport, Tokyo'),
+    'HKG': (22.3080, 113.9185, 'Hong Kong International Airport, Hong Kong'),
+    'SYD': (-33.9461, 151.1772, 'Sydney Kingsford Smith Airport, Sydney'),
+    'ICN': (37.4602, 126.4407, 'Incheon International Airport, Seoul'),
+    'BKK': (13.6900, 100.7501, 'Suvarnabhumi Airport, Bangkok'),
+    'KUL': (2.7456, 101.7072, 'Kuala Lumpur International Airport, Kuala Lumpur'),
+    'LAX': (33.9416, -118.4085, 'Los Angeles International Airport, Los Angeles'),
+    'ORD': (41.9742, -87.9073, 'O\'Hare International Airport, Chicago'),
+    'DFW': (32.8998, -97.0403, 'Dallas/Fort Worth International Airport, Dallas'),
+    'ATL': (33.6407, -84.4277, 'Hartsfield-Jackson Atlanta International Airport, Atlanta'),
+    'SFO': (37.6213, -122.3790, 'San Francisco International Airport, San Francisco'),
+    'IST': (41.2753, 28.7519, 'Istanbul Airport, Istanbul'),
+    'FCO': (41.8003, 12.2389, 'Leonardo da Vinci-Fiumicino Airport, Rome'),
+}
+
+
+def _get_airport_info(iata):
+    iata = (iata or '').strip().upper()
+    if not iata or iata == '—':
+        return None
+
+    # 1. Local reference coordinate lookup
+    if iata in AIRPORT_COORDS:
+        lat, lng, name = AIRPORT_COORDS[iata]
+        return {
+            'iata': iata,
+            'name': name,
+            'lat': lat,
+            'lng': lng,
+        }
+
+    # 2. Memory cache lookup
+    cache_key = f'airport-info:{iata}'
+    cached = _api_cache.get(cache_key)
+    if cached:
+        return cached['data']
+
+    # 3. Aviationstack dynamic API fallback
+    key = Config.AVIATIONSTACK_API_KEY
+    if not key:
+        return None
+
+    try:
+        response = requests.get(
+            'http://api.aviationstack.com/v1/airports',
+            params={'access_key': key, 'iata_code': iata},
+            timeout=10,
+        )
+        if response.ok:
+            data = response.json()
+            items = data.get('data') or []
+            if items:
+                item = items[0]
+                lat = float(item.get('latitude') or 0.0)
+                lng = float(item.get('longitude') or 0.0)
+                name = item.get('airport_name') or iata
+                payload = {
+                    'iata': iata,
+                    'name': name,
+                    'lat': lat,
+                    'lng': lng,
+                }
+                _api_cache[cache_key] = {'ts': time.time(), 'data': payload}
+                return payload
+    except Exception:
+        pass
+
+    return None
+
+
+@route_bp.route('/flights/track', methods=['GET'])
+def track_live_flight():
+    """Track a flight by callsign (ICAO or IATA) to get route details."""
+    callsign = request.args.get('callsign', '').strip().upper()
+    if not callsign:
+        return jsonify({'error': 'callsign query parameter required'}), 400
+
+    key = Config.AVIATIONSTACK_API_KEY
+    if not key:
+        return jsonify({'error': 'Aviationstack API key not configured'}), 501
+
+    cache_key = f'flight-track:{callsign}'
+    cached = _api_cache.get(cache_key)
+    if cached and time.time() - cached['ts'] < 60:
+        return jsonify(cached['data']), 200
+
+    params = {'access_key': key, 'limit': 5}
+    if len(callsign) >= 3 and callsign[:3].isalpha() and callsign[3:].isdigit():
+        params['flight_icao'] = callsign
+    else:
+        params['flight_iata'] = callsign
+
+    try:
+        response = requests.get('http://api.aviationstack.com/v1/flights', params=params, timeout=15)
+        if not response.ok:
+            return jsonify({'error': f'Aviationstack HTTP {response.status_code}'}), 502
+        data = response.json()
+        items = data.get('data') or []
+        
+        if not items and 'flight_icao' in params:
+            # Try flight_iata as fallback
+            params.pop('flight_icao')
+            params['flight_iata'] = callsign
+            response = requests.get('http://api.aviationstack.com/v1/flights', params=params, timeout=15)
+            data = response.json()
+            items = data.get('data') or []
+
+        if not items:
+            return jsonify({'error': f'Route not found for callsign {callsign}'}), 404
+
+        # Sort items: active first, then scheduled, then others
+        def sort_key(item):
+            status = (item.get('flight_status') or '').lower()
+            if status == 'active': return 0
+            if status == 'scheduled': return 1
+            return 2
+        items.sort(key=sort_key)
+        item = items[0]
+
+        dep = item.get('departure') or {}
+        arr = item.get('arrival') or {}
+        flight = item.get('flight') or {}
+        airline = item.get('airline') or {}
+
+        dep_iata = dep.get('iata') or '—'
+        arr_iata = arr.get('iata') or '—'
+
+        payload = {
+            'callsign': callsign,
+            'flightNo': flight.get('iata') or flight.get('icao') or callsign,
+            'airline': airline.get('name') or '—',
+            'status': item.get('flight_status') or '—',
+            'source': dep_iata,
+            'sourceName': dep.get('airport') or '—',
+            'destination': arr_iata,
+            'destinationName': arr.get('airport') or '—',
+            'depTime': _format_aviation_time(dep.get('estimated') or dep.get('scheduled')),
+            'arrTime': _format_aviation_time(arr.get('estimated') or arr.get('scheduled')),
+            'delayDep': dep.get('delay') or 0,
+            'delayArr': arr.get('delay') or 0,
+            'sourceCoords': _get_airport_info(dep_iata),
+            'destCoords': _get_airport_info(arr_iata),
+        }
+
+        _api_cache[cache_key] = {'ts': time.time(), 'data': payload}
+        return jsonify(payload), 200
+
+    except Exception as exc:
+        return jsonify({'error': str(exc)}), 502
+
+
 @route_bp.route('/flights/live', methods=['GET'])
 def get_live_flights():
     """
