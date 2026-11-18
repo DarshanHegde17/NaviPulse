@@ -727,21 +727,69 @@ const SERVICE_DESTINATIONS = {
     railway: 'KSR Bengaluru City Railway Station',
 };
 
+async function applyIncomingRouteParams() {
+    const params = new URLSearchParams(window.location.search);
+    const serviceType = params.get('service')
+        || sessionStorage.getItem('navipulse_service_type');
+    const fromParam = params.get('from') || sessionStorage.getItem('navipulse_route_from');
+    const toParam = params.get('to') || sessionStorage.getItem('navipulse_route_to');
+    const autoSearch = params.get('search') === '1';
+
+    const destInput = document.getElementById('destination');
+    const srcInput = document.getElementById('source');
+
+    const serviceDest = sessionStorage.getItem('navipulse_service_dest')
+        || SERVICE_DESTINATIONS[serviceType];
+    if (serviceDest && destInput && !destInput.value && !toParam) {
+        destInput.value = serviceDest;
+    }
+    sessionStorage.removeItem('navipulse_service_dest');
+    sessionStorage.removeItem('navipulse_service_type');
+
+    if (toParam && destInput) {
+        destInput.value = toParam;
+    }
+    sessionStorage.removeItem('navipulse_route_to');
+
+    const runSearch = () => {
+        if (autoSearch && destInput?.value) {
+            setTimeout(searchRoutes, 400);
+        }
+    };
+
+    if (fromParam === 'me' || fromParam === 'geolocation') {
+        if (!navigator.geolocation) {
+            console.warn('Geolocation unavailable');
+            runSearch();
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                if (srcInput) {
+                    srcInput.value = `${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
+                }
+                runSearch();
+            },
+            () => {
+                console.warn('Geolocation denied');
+                runSearch();
+            },
+            { enableHighAccuracy: true, timeout: 12000 }
+        );
+    } else if (fromParam && srcInput) {
+        srcInput.value = fromParam;
+        runSearch();
+    } else {
+        runSearch();
+    }
+    sessionStorage.removeItem('navipulse_route_from');
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     initIndiaMap();
     loadRecentSearches();
     refreshSavedRouteKeys();
-
-    const serviceType = new URLSearchParams(window.location.search).get('service')
-        || sessionStorage.getItem('navipulse_service_type');
-    const serviceDest = sessionStorage.getItem('navipulse_service_dest')
-        || SERVICE_DESTINATIONS[serviceType];
-    if (serviceDest) {
-        const destInput = document.getElementById('destination');
-        if (destInput && !destInput.value) destInput.value = serviceDest;
-        sessionStorage.removeItem('navipulse_service_dest');
-        sessionStorage.removeItem('navipulse_service_type');
-    }
+    applyIncomingRouteParams();
 
     const searchParams = sessionStorage.getItem('searchParams');
     if (searchParams) {

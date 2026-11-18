@@ -150,6 +150,57 @@
         });
     }
 
+    function flightDestinationLabel(f) {
+        if (f.destCoords?.name) return f.destCoords.name;
+        if (f.destinationName && f.destinationName !== '—') return f.destinationName;
+        if (f.destination && f.destination !== '—') return `${f.destination} Airport`;
+        return null;
+    }
+
+    function flightRouteActionsHtml(f) {
+        const dest = flightDestinationLabel(f);
+        if (!dest) {
+            return `
+                <div class="detail-actions">
+                    <button type="button" class="plan-route-btn secondary" id="planNearestAirportBtn">
+                        <i class="fa-solid fa-plane-arrival"></i> Plan route to nearest airport
+                    </button>
+                </div>`;
+        }
+
+        const from = f.sourceName && f.sourceName !== '—' ? f.sourceName : '';
+        const safeDest = dest.replace(/"/g, '&quot;');
+        const safeFrom = from.replace(/"/g, '&quot;');
+        const fromBtn = from
+            ? `<button type="button" class="plan-route-btn secondary" data-route-from="${safeFrom}" data-route-to="${safeDest}" data-route-service="airport">
+                    <i class="fa-solid fa-route"></i> Plan from ${f.source || 'origin'}
+               </button>`
+            : '';
+
+        return `
+            <div class="detail-actions">
+                <button type="button" class="plan-route-btn" data-route-to="${safeDest}" data-route-service="airport" data-route-geoloc="1">
+                    <i class="fa-solid fa-plane-arrival"></i> Plan route to this flight
+                </button>
+                ${fromBtn}
+            </div>`;
+    }
+
+    async function planNearestAirportFromFlight(f) {
+        try {
+            const data = await API.getNearestAirport(f.lat, f.lon);
+            const nearest = data.nearest;
+            if (!nearest?.label) throw new Error('No nearby airport found');
+            NaviRouteLinks.planRoute({
+                to: nearest.label,
+                service: 'airport',
+                useGeolocation: true,
+            });
+        } catch (err) {
+            showToast(err.message || 'Could not find nearest airport');
+        }
+    }
+
     function selectFlight(icao24, enrich = true) {
         selectedIcao = icao24;
         const f = flightsByIcao.get(icao24);
@@ -202,7 +253,11 @@
             <div class="detail-row"><span class="label">Vertical rate</span><span class="value">${formatVRate(f.verticalRate)}</span></div>
             <div class="detail-row"><span class="label">Squawk</span><span class="value">${f.squawk || '—'}</span></div>
             <div class="detail-row"><span class="label">Position</span><span class="value">${f.lat.toFixed(4)}, ${f.lon.toFixed(4)}</span></div>
+            ${flightRouteActionsHtml(f)}
         `;
+
+        const nearestBtn = $('planNearestAirportBtn');
+        nearestBtn?.addEventListener('click', () => planNearestAirportFromFlight(f), { once: true });
 
         $('detailPanel').classList.add('open');
         renderMarkers([...flightsByIcao.values()]);
@@ -349,6 +404,7 @@
     document.addEventListener('DOMContentLoaded', () => {
         initMap();
         bindUI();
+        NaviRouteLinks.bindDetailActions($('detailPanel'), (msg) => showToast(msg));
         loadFlights();
         refreshTimer = setInterval(loadFlights, REFRESH_MS);
     });

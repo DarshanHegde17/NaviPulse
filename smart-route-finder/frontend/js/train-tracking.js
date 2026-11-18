@@ -35,9 +35,13 @@
 
     let map;
     let markersLayer;
+    let markerByNo = new Map();
+    let displayPos = new Map();
     let trainsByNo = new Map();
     let selectedNo = null;
+    let routeLine = null;
     let refreshTimer = null;
+    let animFrame = null;
     let currentRegion = 'india';
     let loading = false;
 
@@ -74,6 +78,91 @@
         });
     }
 
+    function stationRouteLabel(t) {
+        if (t.nextStationName && t.nextStationName !== '—') {
+            return t.nextStationName;
+        }
+        if (t.lastStationName && t.lastStationName !== '—') {
+            return t.lastStationName;
+        }
+        if (t.nextStation && t.nextStation !== '—') {
+            return t.nextStation;
+        }
+        if (t.lastStation && t.lastStation !== '—') {
+            return t.lastStation;
+        }
+        return null;
+    }
+
+    function trainRouteActionsHtml(t) {
+        const dest = stationRouteLabel(t);
+        if (!dest) return '';
+        const safeDest = dest.replace(/"/g, '&quot;');
+        return `
+            <div class="detail-actions">
+                <button type="button" class="plan-route-btn" data-route-to="${safeDest}" data-route-service="railway" data-route-geoloc="1">
+                    <i class="fa-solid fa-train"></i> Plan route to this station
+                </button>
+            </div>`;
+    }
+
+    function hasSegment(t) {
+        return (
+            t.lastLat != null
+            && t.lastLng != null
+            && t.nextLat != null
+            && t.nextLng != null
+            && (t.lastLat !== t.nextLat || t.lastLng !== t.nextLng)
+        );
+    }
+
+    function posAlongSegment(t, progress) {
+        const p = Math.max(0, Math.min(1, progress));
+        return {
+            lat: t.lastLat + (t.nextLat - t.lastLat) * p,
+            lng: t.lastLng + (t.nextLng - t.lastLng) * p,
+        };
+    }
+
+    function syncDisplayTarget(trainNo, t) {
+        const key = String(trainNo);
+        const prev = displayPos.get(key);
+
+        if (hasSegment(t)) {
+            let progress = t.segmentProgress ?? 0;
+            if (
+                prev
+                && prev.hasSegment
+                && prev.lastLat === t.lastLat
+                && prev.nextLat === t.nextLat
+            ) {
+                progress = Math.max(prev.progress ?? 0, progress);
+            }
+            const pos = posAlongSegment(t, progress);
+            displayPos.set(key, {
+                lat: pos.lat,
+                lng: pos.lng,
+                progress,
+                drift: 0.00035,
+                lastLat: t.lastLat,
+                lastLng: t.lastLng,
+                nextLat: t.nextLat,
+                nextLng: t.nextLng,
+                hasSegment: true,
+            });
+            return;
+        }
+
+        const current = prev || { lat: t.lat, lng: t.lng };
+        displayPos.set(key, {
+            lat: current.lat ?? t.lat,
+            lng: current.lng ?? t.lng,
+            targetLat: t.lat,
+            targetLng: t.lng,
+            hasSegment: false,
+        });
+    }
+
     function initMap() {
         const r = REGIONS.india;
         map = L.map('trainMap', {
@@ -92,12 +181,26 @@
         markersLayer = L.layerGroup().addTo(map);
     }
 
-    function renderMarkers(trains) {
-        markersLayer.clearLayers();
-        trains.forEach((t) => {
-            if (t.lat == null || t.lng == null) return;
-            const selected = t.trainNo === selectedNo;
-            const marker = L.marker([t.lat, t.lng], {
+    function drawSegmentLine(t) {
+        if (routeLine) {
+            map.removeLayer(routeLine);
+            routeLine = null;
+        }
+        const fromLat = t.lastLat ?? t.lat;
+        const fromLng = t.lastLng ?? t.lng;
+        if (t.nextLat == null || t.nextLng == null) return;
+        routeLine = L.polyline(
+            [[fromLat, fromLng], [t.nextLat, t.nextLng]],
+            { color: '#00b4d8', weight: 3, opacity: 0.75, dashArray: '6, 8' }
+        ).addTo(map);
+    }
+
+    function ensureMarker(t) {
+        const key = String(t.trainNo);
+        let marker = markerByNo.get(key);
+        const selected = key === selectedNo;
+        if (!marker) {
+            marker = L.marker([t.lat, t.lng], {
                 icon: trainIcon(selected),
                 title: `${t.trainNo} ${t.name || ''}`.trim(),
             });
@@ -109,13 +212,65 @@
             });
             marker.on('click', () => selectTrain(t.trainNo));
             marker.addTo(markersLayer);
+            markerByNo.set(key, marker);
+        } else {
+            marker.setIcon(trainIcon(selected));
+        }
+        syncDisplayTarget(key, t);
+        return marker;
+    }
+
+    function renderMarkers(trains) {
+        const active = new Set();
+        trains.forEach((t) => {
+            if (t.lat == null || t.lng == null) return;
+            active.add(String(t.trainNo));
+            ensureMarker(t);
+        });
+
+        markerByNo.forEach((marker, key) => {
+            if (!active.has(key)) {
+                markersLayer.removeLayer(marker);
+                markerByNo.delete(key);
+                displayPos.delete(key);
+            }
         });
     }
 
+    function animateMarkers() {
+        displayPos.forEach((pos, key) => {
+            const marker = markerByNo.get(key);
+            if (!marker) return;
+
+            if (pos.hasSegment) {
+                pos.progress = Math.min(0.9, (pos.progress || 0) + (pos.drift || 0.00035));
+                const p = {
+                    lastLat: pos.lastLat,
+                    lastLng: pos.lastLng,
+                    nextLat: pos.nextLat,
+                    nextLng: pos.nextLng,
+                };
+                const point = posAlongSegment(p, pos.progress);
+                marker.setLatLng([point.lat, point.lng]);
+                return;
+            }
+
+            pos.lat += ((pos.targetLat ?? pos.lat) - pos.lat) * 0.08;
+            pos.lng += ((pos.targetLng ?? pos.lng) - pos.lng) * 0.08;
+            marker.setLatLng([pos.lat, pos.lng]);
+        });
+        animFrame = requestAnimationFrame(animateMarkers);
+    }
+
     function selectTrain(trainNo, enrich = true) {
-        selectedNo = trainNo;
-        const t = trainsByNo.get(trainNo);
+        selectedNo = String(trainNo);
+        const t = trainsByNo.get(selectedNo);
         if (!t) return;
+
+        if (routeLine) {
+            map.removeLayer(routeLine);
+            routeLine = null;
+        }
 
         $('detailTrainNo').textContent = t.trainNo;
         $('detailTrainName').textContent = t.name || '—';
@@ -125,27 +280,34 @@
             ? `<span class="status-pill gnd">${t.status || 'Delayed'}</span>`
             : `<span class="status-pill air">${t.status || 'On Time'}</span>`;
 
+        const progressRow = t.progressPercent != null && hasSegment(t)
+            ? `<div class="detail-row"><span class="label">Segment</span><span class="value">${t.progressPercent}% between stops</span></div>`
+            : '';
+
         $('detailBody').innerHTML = `
             <div class="detail-row"><span class="label">Status</span><span class="value">${status}</span></div>
             <div class="detail-row"><span class="label">Note</span><span class="value">${t.statusNote || '—'}</span></div>
             <div class="detail-row"><span class="label">Last station</span><span class="value">${t.lastStationName || t.lastStation || '—'}</span></div>
             <div class="detail-row"><span class="label">Next</span><span class="value">${t.nextStationName || t.nextStation || '—'}</span></div>
+            ${progressRow}
             <div class="detail-row"><span class="label">From</span><span class="value">${t.sourceName || t.source || '—'}</span></div>
             <div class="detail-row"><span class="label">To</span><span class="value">${t.destinationName || t.destination || '—'}</span></div>
             <div class="detail-row"><span class="label">Platform</span><span class="value">${t.platform || '—'}</span></div>
             <div class="detail-row"><span class="label">Updated</span><span class="value">${t.updated || '—'}</span></div>
             <div class="detail-row"><span class="label">Position</span><span class="value">${Number(t.lat).toFixed(3)}, ${Number(t.lng).toFixed(3)}</span></div>
+            ${trainRouteActionsHtml(t)}
         `;
 
         $('detailPanel').classList.add('open');
         renderMarkers([...trainsByNo.values()]);
+        drawSegmentLine(t);
         map.panTo([t.lat, t.lng], { animate: true });
 
-        if (enrich && /^\d{4,5}$/.test(String(trainNo))) {
-            API.trackTrain(trainNo)
+        if (enrich && /^\d{4,5}$/.test(selectedNo)) {
+            API.trackTrain(selectedNo)
                 .then((live) => {
-                    if (!live || live.trainNo !== selectedNo) return;
-                    trainsByNo.set(live.trainNo, { ...t, ...live });
+                    if (!live || String(live.trainNo) !== selectedNo) return;
+                    trainsByNo.set(String(live.trainNo), { ...t, ...live });
                     selectTrain(live.trainNo, false);
                 })
                 .catch(() => {});
@@ -154,6 +316,10 @@
 
     function closeDetail() {
         selectedNo = null;
+        if (routeLine) {
+            map.removeLayer(routeLine);
+            routeLine = null;
+        }
         $('detailPanel').classList.remove('open');
         renderMarkers([...trainsByNo.values()]);
     }
@@ -245,11 +411,14 @@
     document.addEventListener('DOMContentLoaded', () => {
         initMap();
         bindUI();
+        NaviRouteLinks.bindDetailActions($('detailPanel'), (msg) => showToast(msg));
         loadTrains();
         refreshTimer = setInterval(loadTrains, REFRESH_MS);
+        animFrame = requestAnimationFrame(animateMarkers);
     });
 
     window.addEventListener('beforeunload', () => {
         if (refreshTimer) clearInterval(refreshTimer);
+        if (animFrame) cancelAnimationFrame(animFrame);
     });
 })();

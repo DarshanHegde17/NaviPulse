@@ -123,3 +123,42 @@ def search_stations(state=None, query=None, limit=80, offset=0):
 def total_station_count():
     load_railway_stations()
     return len(_stations)
+
+
+def _haversine_km(lat1, lng1, lat2, lng2):
+    from math import asin, cos, radians, sin, sqrt
+
+    rlat1, rlng1, rlat2, rlng2 = map(radians, [lat1, lng1, lat2, lng2])
+    dlat = rlat2 - rlat1
+    dlng = rlng2 - rlng1
+    a = sin(dlat / 2) ** 2 + cos(rlat1) * cos(rlat2) * sin(dlng / 2) ** 2
+    return 6371.0 * 2 * asin(sqrt(a))
+
+
+def find_nearest_station(lat, lng, max_km=800, limit=1):
+    """Return nearest railway stations with coordinates to a point."""
+    load_railway_stations()
+    try:
+        lat = float(lat)
+        lng = float(lng)
+    except (TypeError, ValueError):
+        return []
+
+    ranked = []
+    for station in _stations:
+        slat, slng = station.get('lat'), station.get('lng')
+        if slat is None or slng is None:
+            continue
+        dist = _haversine_km(lat, lng, float(slat), float(slng))
+        if dist <= max_km:
+            ranked.append((dist, station))
+
+    ranked.sort(key=lambda item: item[0])
+    out = []
+    for dist, station in ranked[: max(1, int(limit or 1))]:
+        out.append({
+            **station,
+            'distanceKm': round(dist, 2),
+            'label': f"{station['name']}, {station.get('city') or station.get('state') or station['code']}",
+        })
+    return out

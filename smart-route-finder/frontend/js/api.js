@@ -121,6 +121,28 @@ class API {
         return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.TRAINS_TRACK}?${qs}`);
     }
 
+    static async getNearestAirport(lat, lng, limit = 1) {
+        const qs = new URLSearchParams({
+            lat: String(lat),
+            lng: String(lng),
+            limit: String(limit),
+        });
+        return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.NEAREST_AIRPORT}?${qs}`);
+    }
+
+    static async getNearestStation(lat, lng, limit = 1) {
+        const qs = new URLSearchParams({
+            lat: String(lat),
+            lng: String(lng),
+            limit: String(limit),
+        });
+        return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.NEAREST_STATION}?${qs}`);
+    }
+
+    static async getLiveSummary() {
+        return this.request(API_CONFIG.ENDPOINTS.ROUTES.LIVE_SUMMARY);
+    }
+
     static async trackFlight(callsign) {
         const qs = new URLSearchParams({ callsign: String(callsign) });
         return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.FLIGHTS_TRACK}?${qs}`);

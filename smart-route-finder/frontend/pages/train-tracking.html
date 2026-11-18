@@ -118,6 +118,17 @@
         .detail-row:last-child { border-bottom: none; }
         .detail-row .label { color: #777; flex-shrink: 0; }
         .detail-row .value { font-weight: 600; text-align: right; }
+        .detail-actions { padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+        .plan-route-btn {
+            width: 100%; border: none; border-radius: 10px; padding: 11px 14px;
+            background: linear-gradient(135deg, #ff6a00, #ff9500); color: #fff;
+            font-size: 12px; font-weight: 700; cursor: pointer; display: flex;
+            align-items: center; justify-content: center; gap: 8px;
+        }
+        .plan-route-btn:hover { filter: brightness(1.08); }
+        .plan-route-btn.secondary {
+            background: #151515; border: 1px solid #333; color: #ddd;
+        }
         .status-pill {
             display: inline-block; padding: 4px 10px; border-radius: 8px; font-size: 11px; font-weight: 700;
         }
@@ -220,6 +231,7 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
     <script src="../js/config.js"></script>
     <script src="../js/api.js"></script>
+    <script src="../js/route-links.js"></script>
     <script src="../js/auth.js"></script>
     <script src="../js/theme.js"></script>
     <script src="../js/train-tracking.js"></script>

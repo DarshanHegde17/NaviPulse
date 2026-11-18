@@ -13,6 +13,7 @@ from utils.railway_stations import (
     get_station_by_code,
     search_stations,
     total_station_count,
+    find_nearest_station,
 )
 from models.route_history import RouteHistory
 from models.saved_routes import SavedRoutes
@@ -1341,6 +1342,130 @@ def _get_airport_info(iata):
     return None
 
 
+def _haversine_km(lat1, lng1, lat2, lng2):
+    from math import asin, cos, radians, sin, sqrt
+
+    rlat1, rlng1, rlat2, rlng2 = map(radians, [lat1, lng1, lat2, lng2])
+    dlat = rlat2 - rlat1
+    dlng = rlng2 - rlng1
+    a = sin(dlat / 2) ** 2 + cos(rlat1) * cos(rlat2) * sin(dlng / 2) ** 2
+    return 6371.0 * 2 * asin(sqrt(a))
+
+
+def _find_nearest_airport(lat, lng, max_km=2500, limit=1):
+    try:
+        lat = float(lat)
+        lng = float(lng)
+    except (TypeError, ValueError):
+        return []
+
+    ranked = []
+    for iata, (alat, alng, name) in AIRPORT_COORDS.items():
+        dist = _haversine_km(lat, lng, alat, alng)
+        if dist <= max_km:
+            ranked.append((dist, {
+                'iata': iata,
+                'name': name,
+                'lat': alat,
+                'lng': alng,
+                'distanceKm': round(dist, 2),
+                'label': name,
+            }))
+
+    ranked.sort(key=lambda item: item[0])
+    return [item[1] for item in ranked[: max(1, int(limit or 1))]]
+
+
+@route_bp.route('/nearest/airport', methods=['GET'])
+def nearest_airport():
+    """Nearest airport to a lat/lng point."""
+    lat = request.args.get('lat')
+    lng = request.args.get('lng')
+    if lat is None or lng is None:
+        return jsonify({'error': 'lat and lng query parameters required'}), 400
+
+    limit = request.args.get('limit', 1)
+    max_km = request.args.get('max_km', 2500)
+    try:
+        limit = max(1, min(int(limit), 5))
+        max_km = float(max_km)
+    except (TypeError, ValueError):
+        limit, max_km = 1, 2500.0
+
+    matches = _find_nearest_airport(lat, lng, max_km=max_km, limit=limit)
+    if not matches:
+        return jsonify({'error': 'No airport found near this location'}), 404
+
+    payload = {
+        'query': {'lat': float(lat), 'lng': float(lng)},
+        'nearest': matches[0],
+        'matches': matches,
+    }
+    return jsonify(payload), 200
+
+
+@route_bp.route('/nearest/station', methods=['GET'])
+def nearest_station():
+    """Nearest railway station to a lat/lng point."""
+    lat = request.args.get('lat')
+    lng = request.args.get('lng')
+    if lat is None or lng is None:
+        return jsonify({'error': 'lat and lng query parameters required'}), 400
+
+    limit = request.args.get('limit', 1)
+    max_km = request.args.get('max_km', 800)
+    try:
+        limit = max(1, min(int(limit), 5))
+        max_km = float(max_km)
+    except (TypeError, ValueError):
+        limit, max_km = 1, 800.0
+
+    matches = find_nearest_station(lat, lng, max_km=max_km, limit=limit)
+    if not matches:
+        return jsonify({'error': 'No station found near this location'}), 404
+
+    payload = {
+        'query': {'lat': float(lat), 'lng': float(lng)},
+        'nearest': matches[0],
+        'matches': matches,
+    }
+    return jsonify(payload), 200
+
+
+@route_bp.route('/live/summary', methods=['GET'])
+def live_summary():
+    """Counts for command center — flights over India + trains at default hubs."""
+    cache_key = 'live-summary'
+    cached = _api_cache.get(cache_key)
+    if cached and time.time() - cached['ts'] < 20:
+        return jsonify(cached['data']), 200
+
+    india_bbox = {'lamin': 6, 'lomin': 68, 'lamax': 37, 'lomax': 98}
+    flight_payload, flight_error = _fetch_opensky_states(india_bbox)
+    flight_count = len((flight_payload or {}).get('flights') or [])
+
+    train_payload = _live_trains_from_hubs(DEFAULT_TRAIN_HUBS)
+    train_count = train_payload.get('count') or len(train_payload.get('trains') or [])
+
+    payload = {
+        'flights': {
+            'count': flight_count,
+            'region': 'India',
+            'source': (flight_payload or {}).get('source') or 'opensky',
+            'error': flight_error,
+        },
+        'trains': {
+            'count': train_count,
+            'hubs': train_payload.get('hubs') or DEFAULT_TRAIN_HUBS,
+            'source': train_payload.get('source') or 'ntes-station-boards',
+            'note': train_payload.get('note'),
+        },
+        'time': int(time.time()),
+    }
+    _api_cache[cache_key] = {'ts': time.time(), 'data': payload}
+    return jsonify(payload), 200
+
+
 @route_bp.route('/flights/track', methods=['GET'])
 def track_live_flight():
     """Track a flight by callsign (ICAO or IATA) to get route details."""
@@ -1612,6 +1737,42 @@ def _jitter_coords(lat, lng, seed_text):
     return round(lat + dlat, 5), round(lng + dlng, 5)
 
 
+def _apply_train_segment_position(
+    base_lat,
+    base_lng,
+    next_lat,
+    next_lng,
+    next_code,
+    last_code,
+    train_no,
+    segment_progress=0.45,
+):
+    """Place train between last and next station (station-based simulation)."""
+    progress = 0.0
+    lat, lng = base_lat, base_lng
+    if (
+        next_lat is not None
+        and next_lng is not None
+        and next_code
+        and next_code != last_code
+    ):
+        progress = float(segment_progress)
+        lat = base_lat + (next_lat - base_lat) * progress
+        lng = base_lng + (next_lng - base_lng) * progress
+
+    lat, lng = _jitter_coords(lat, lng, train_no)
+    return {
+        'lat': lat,
+        'lng': lng,
+        'lastLat': base_lat,
+        'lastLng': base_lng,
+        'nextLat': next_lat,
+        'nextLng': next_lng,
+        'segmentProgress': progress,
+        'progressPercent': round(progress * 100, 1),
+    }
+
+
 def _ntes_date_today():
     return time.strftime('%d-%b-%Y')
 
@@ -1634,8 +1795,18 @@ def _parse_ntes_live_track(data, train_no):
     if lat is None:
         return None
 
-    lat, lng = _jitter_coords(lat, lng, train_no)
     next_lat, next_lng, next_name = _station_coords(next_code)
+    segment = _apply_train_segment_position(
+        lat,
+        lng,
+        next_lat,
+        next_lng,
+        next_code,
+        last_code,
+        train_no,
+    )
+    lat = segment['lat']
+    lng = segment['lng']
     delay = data.get('LDEL')
     try:
         delay_min = int(delay) if delay is not None and str(delay).strip() != '' else 0
@@ -1664,8 +1835,12 @@ def _parse_ntes_live_track(data, train_no):
         'destinationName': str(data.get('DSTNN') or '—'),
         'lat': lat,
         'lng': lng,
-        'nextLat': next_lat,
-        'nextLng': next_lng,
+        'lastLat': segment['lastLat'],
+        'lastLng': segment['lastLng'],
+        'nextLat': segment['nextLat'],
+        'nextLng': segment['nextLng'],
+        'segmentProgress': segment['segmentProgress'],
+        'progressPercent': segment['progressPercent'],
         'updated': data.get('LUPDT') or data.get('LTIME') or '—',
         'hub': last_code,
     }
@@ -1726,10 +1901,20 @@ def _fetch_irctc_track_train(train_no, date_str=None):
                 or ''
             )
             code = str(code).strip().upper()
-            lat, lng, name = _station_coords(code)
-            if lat is None:
+            base_lat, base_lng, name = _station_coords(code)
+            if base_lat is None:
                 return None, 'Could not place train on map (station coordinates missing)'
-            lat, lng = _jitter_coords(lat, lng, train_no)
+            next_code = str(data.get('nextStationCode') or '').strip().upper()
+            next_lat, next_lng, next_name = _station_coords(next_code)
+            segment = _apply_train_segment_position(
+                base_lat,
+                base_lng,
+                next_lat,
+                next_lng,
+                next_code,
+                code,
+                train_no,
+            )
             return {
                 'trainNo': str(data.get('trainNo') or train_no),
                 'name': str(data.get('trainName') or '—'),
@@ -1738,16 +1923,20 @@ def _fetch_irctc_track_train(train_no, date_str=None):
                 'delayMin': int(data.get('delay') or data.get('delayMin') or 0) if str(data.get('delay') or '').isdigit() else 0,
                 'lastStation': code or '—',
                 'lastStationName': name or '—',
-                'nextStation': str(data.get('nextStationCode') or '—'),
-                'nextStationName': str(data.get('nextStationName') or '—'),
+                'nextStation': next_code or '—',
+                'nextStationName': str(data.get('nextStationName') or next_name or '—'),
                 'source': '—',
                 'destination': '—',
                 'sourceName': '—',
                 'destinationName': '—',
-                'lat': lat,
-                'lng': lng,
-                'nextLat': None,
-                'nextLng': None,
+                'lat': segment['lat'],
+                'lng': segment['lng'],
+                'lastLat': segment['lastLat'],
+                'lastLng': segment['lastLng'],
+                'nextLat': segment['nextLat'],
+                'nextLng': segment['nextLng'],
+                'segmentProgress': segment['segmentProgress'],
+                'progressPercent': segment['progressPercent'],
                 'updated': '—',
                 'hub': code,
                 'sourceApi': 'irctc-connect',
