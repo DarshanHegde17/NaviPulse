@@ -20,3 +20,5 @@
 [1226/123209.607:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
 [1226/123234.728:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
 [1226/123239.741:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1226/193531.511:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1226/193624.829:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.

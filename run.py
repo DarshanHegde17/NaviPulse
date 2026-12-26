@@ -4,6 +4,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import importlib.util
+import json
 import os
 import socket
 import subprocess
@@ -40,11 +41,25 @@ def is_port_open(host: str, port: int, timeout: float = 0.6) -> bool:
         return sock.connect_ex((host, port)) == 0
 
 
+NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def is_navipulse_backend_healthy(timeout_s: float = 1.5) -> bool:
+    try:
+        with NO_PROXY_OPENER.open(f"http://127.0.0.1:{BACKEND_PORT}/api/health", timeout=timeout_s) as resp:
+            if resp.status != 200:
+                return False
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            return data.get("service") == "Smart Route Finder API"
+    except Exception:
+        return False
+
+
 def wait_for_health(url: str, timeout_s: float = 12.0) -> bool:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=1.5) as resp:
+            with NO_PROXY_OPENER.open(url, timeout=1.5) as resp:
                 if resp.status == 200:
                     return True
         except Exception:
@@ -80,6 +95,11 @@ def terminate_process_tree(proc: subprocess.Popen | None) -> None:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(line_buffering=True)
+
     force_install = "--install" in sys.argv[1:]
     ensure_dependencies(force_install=force_install)
 
@@ -93,8 +113,12 @@ def main() -> int:
         print(f"[WARN] MongoDB not detected on 127.0.0.1:{MONGO_PORT}. Start `mongod` if auth/history is needed.")
 
     backend_proc: subprocess.Popen | None = None
-    if is_port_open("127.0.0.1", BACKEND_PORT):
+    if is_navipulse_backend_healthy():
         print(f"[OK] Backend API already running at http://127.0.0.1:{BACKEND_PORT}")
+    elif is_port_open("127.0.0.1", BACKEND_PORT):
+        print(f"[ERR] Port {BACKEND_PORT} is occupied by another service (not NaviPulse).")
+        print("      Stop that process on port 5000 and run `python d:\\NaviPulse\\run.py` again.")
+        return 1
     else:
         print(f"[*] Starting Backend API (http://127.0.0.1:{BACKEND_PORT})...")
         backend_proc = subprocess.Popen([sys.executable, "app.py"], cwd=str(BACKEND_DIR))
