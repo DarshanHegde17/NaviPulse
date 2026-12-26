@@ -9,8 +9,8 @@
     const REGIONS = {
         india: {
             center: [22.5, 79],
-            zoom: 4.6,
-            hubs: 'NDLS,JAT,ASR,AGC,LKO,CNB,JP,GKP,ADI,RJT,BCT,CSTM,PUNE,ST,BPL,NGP,JBP,INDB,HWH,SDAH,KGP,PNBE,BBS,RNC,TATA,GHY,SC,WL,BZA,VSKP,MAS,SBC,MYS,ERS,TVC',
+            zoom: 4.5,
+            hubs: 'NDLS,JAT,ASR,UMB,AGC,LKO,CNB,PRYJ,BSB,GKP,JP,JU,BKN,UDZ,KOTA,ADI,RJT,BRC,ST,BCT,CSTM,PUNE,NGP,BPL,JBP,INDB,GWL,BSP,R,HWH,SDAH,PNBE,BBS,RNC,TATA,NJP,GHY,SC,WL,BZA,VSKP,MAS,SBC,MYS,ERS,TVC,MAO',
         },
         north: {
             center: [28.6, 77.2],
@@ -34,7 +34,10 @@
         },
     };
 
-    const TRAIN_SVG = '<i class="fa-solid fa-train"></i>';
+    const TRAIN_SVG =
+        '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">' +
+        '<path d="M12 2c-4 0-8 .5-8 4v9.5C4 17.43 5.57 19 7.5 19L6 20.5v.5h2.23l2-2H14l2 2h2v-.5L16.5 19c1.93 0 3.5-1.57 3.5-3.5V6c0-3.5-3.58-4-8-4zM7.5 17c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm3.5-7H6V6h5v4zm2 0V6h5v4h-5zm3.5 7c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/>' +
+        '</svg>';
 
     let map;
     let mapCtrl = null;
@@ -46,6 +49,7 @@
 
     let selectedNo = null;
     let selectedStationCode = null;
+    let showStationHubs = false;
     let currentRoutePoints = null;
     let currentStopsForMap = [];
     let refreshTimer = null;
@@ -53,7 +57,7 @@
     let secondsRemaining = REFRESH_SECONDS;
     let animFrame = null;
     let currentRegion = 'india';
-    let currentLimit = 120;
+    let currentLimit = 200;
     let loading = false;
     let trainSearchDebounce = null;
     let stationSearchDebounce = null;
@@ -296,9 +300,10 @@
             marker = new maplibregl.Marker({ element: el, anchor: 'center' })
                 .setLngLat([t.lng, t.lat])
                 .addTo(map);
+            const spdTip = t.speedKmh ? ` · ${t.speedKmh} km/h` : '';
             const tip = t.nextStation && t.nextStation !== '—'
-                ? `${t.trainNo} · ${t.name || 'Train'} (${t.lastStation} → ${t.nextStation} · ${t.status || 'On Time'})`
-                : `${t.trainNo} · ${t.name || 'Train'} (${t.status || 'On Time'})`;
+                ? `${t.trainNo} · ${t.name || 'Train'}${spdTip} (${t.lastStation} → ${t.nextStation} · ${t.status || 'On Time'})`
+                : `${t.trainNo} · ${t.name || 'Train'}${spdTip} (${t.status || 'On Time'})`;
             mapCtrl.bindHoverTip(marker, tip);
             markerByNo.set(key, marker);
         } else {
@@ -328,7 +333,7 @@
     function renderStationHubMarkers(boards) {
         stationMarkers.forEach((m) => m.remove());
         stationMarkers = [];
-        if (!map) return;
+        if (!map || !showStationHubs) return;
 
         (boards || []).forEach((sb) => {
             if (sb.lat == null || sb.lng == null) return;
@@ -430,6 +435,9 @@
         const lastStn = `${t.lastStationName || t.lastStation || '—'} (${t.lastStation || '—'})`;
         const nextStn = `${t.nextStationName || t.nextStation || '—'} (${t.nextStation || '—'})`;
 
+        const spdTxt = t.speedKmh ? `${t.speedKmh} km/h` : 'Halted / Station';
+        const hdgTxt = t.heading != null ? `${t.heading}°` : '—';
+
         $('detailBody').innerHTML = `
             <div class="wimt-banner">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
@@ -439,10 +447,13 @@
                 <div style="font-size:12px;color:#e5e7eb;margin-bottom:4px;">${escapeHtml(t.statusNote || 'At / near station')}</div>
                 <div style="display:flex;justify-content:space-between;font-size:11px;color:#9ca3af;">
                     <span>Last: <strong style="color:#36d636;">${escapeHtml(t.lastStation || '—')}</strong></span>
+                    <span>Speed: <strong style="color:#fbbf24;">${escapeHtml(spdTxt)}</strong></span>
                     <span>Next: <strong style="color:#ff6a00;">${escapeHtml(t.nextStation || '—')}</strong></span>
                 </div>
                 <div class="wimt-progress-bar"><div class="wimt-progress-fill" style="width:${pct}%"></div></div>
             </div>
+            <div class="detail-row"><span class="label">Speed</span><span class="value">${escapeHtml(spdTxt)}</span></div>
+            <div class="detail-row"><span class="label">Heading</span><span class="value">${escapeHtml(hdgTxt)}</span></div>
             <div class="detail-row"><span class="label">Last station</span><span class="value">${escapeHtml(lastStn)}</span></div>
             <div class="detail-row"><span class="label">Next station</span><span class="value">${escapeHtml(nextStn)}</span></div>
             <div class="detail-row"><span class="label">Route</span><span class="value">${escapeHtml(t.sourceName || t.source || '—')} → ${escapeHtml(t.destinationName || t.destination || '—')}</span></div>
@@ -557,9 +568,11 @@
         renderStationHubMarkers([...stationBoardsByCode.values()]);
     }
 
-    function updateStats(trains, hubs, timeUnix) {
+    function updateStats(trains, _hubs, timeUnix) {
+        const onTime = trains.filter((t) => !(t.status || '').toLowerCase().includes('delay') && (t.delayMin || 0) === 0).length;
         $('statCount').textContent = String(trains.length);
-        $('statHubs').textContent = String((hubs || []).length);
+        const onTimeEl = $('statOnTime');
+        if (onTimeEl) onTimeEl.textContent = String(onTime);
         const d = timeUnix ? new Date(timeUnix * 1000) : new Date();
         $('statUpdated').textContent = d.toLocaleTimeString([], {
             hour: '2-digit',
@@ -583,7 +596,7 @@
             renderMarkers(trains);
             renderStationHubMarkers(data.stationBoards || []);
             updateStats(trains, data.hubs, data.time);
-            setLiveStatus('ok', `Live · ${trains.length} India trains · ${(data.hubs || []).length} hubs`);
+            setLiveStatus('ok', `Live · NTES · ${trains.length}`);
             resetCountdown();
 
             if (selectedNo && /^\d{4,5}$/.test(selectedNo)) {
@@ -724,9 +737,16 @@
     function bindUI() {
         $('detailClose').addEventListener('click', closeDetail);
         $('regionBar').addEventListener('click', (e) => {
+            const stnBtn = e.target.closest('#toggleStationsBtn');
+            if (stnBtn) {
+                showStationHubs = !showStationHubs;
+                stnBtn.classList.toggle('active', showStationHubs);
+                renderStationHubMarkers([...stationBoardsByCode.values()]);
+                return;
+            }
             const limitBtn = e.target.closest('.train-limit-btn');
             if (limitBtn) {
-                currentLimit = parseInt(limitBtn.dataset.limit || '120', 10) || 120;
+                currentLimit = parseInt(limitBtn.dataset.limit || '200', 10) || 200;
                 document.querySelectorAll('.train-limit-btn').forEach((b) => {
                     b.classList.toggle('active', b === limitBtn);
                 });
