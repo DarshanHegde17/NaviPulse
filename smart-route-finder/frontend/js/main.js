@@ -30,6 +30,28 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
     });
+
+    function applyHomeLocation(loc, force = false) {
+        if (!loc) return;
+        const srcEl = document.getElementById('source');
+        const label = loc.label && !loc.label.includes('Current Location')
+            ? loc.label
+            : `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`;
+        if (srcEl && (!srcEl.value.trim() || force)) {
+            srcEl.value = label;
+        }
+        const mapSrcLabel = document.querySelector('.map-label.src');
+        if (mapSrcLabel) {
+            mapSrcLabel.textContent = loc.shortLabel || 'Your Location';
+        }
+    }
+
+    if (typeof NaviLocation !== 'undefined') {
+        applyHomeLocation(NaviLocation.get(), false);
+        window.addEventListener('navipulse:locationchange', (e) => {
+            applyHomeLocation(e.detail?.location, Boolean(e.detail?.interactive));
+        });
+    }
 });
 
 // Hero Animation

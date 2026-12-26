@@ -68,6 +68,9 @@
         });
         map = mapCtrl.map;
         window.addEventListener('resize', () => map && map.resize());
+        if (typeof NaviLocation !== 'undefined') {
+            NaviLocation.attachMapMarker(mapCtrl, { flyZoom: 7 });
+        }
     }
 
     function clearFlights() {

@@ -357,6 +357,15 @@
                 renderUserMarker();
                 renderMarkers();
                 map.flyTo({ center: [userLocation.lng, userLocation.lat], zoom: 13.5, essential: true });
+                if (typeof NaviLocation !== 'undefined') {
+                    NaviLocation.setKnownLocation({
+                        lat: userLocation.lat,
+                        lng: userLocation.lng,
+                        label: 'Your Live GPS Location',
+                        shortLabel: 'Live GPS',
+                        timestamp: Date.now(),
+                    }, false);
+                }
             },
             (err) => {
                 if (btn) btn.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i> Use My Location';
@@ -470,6 +479,34 @@
             await loadStationsData();
         } catch (err) {
             console.error('Failed to load Bengaluru stations:', err);
+        }
+
+        const applyGlobalLoc = (loc, shouldFly = false) => {
+            if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) return;
+            userLocation = {
+                lat: loc.lat,
+                lng: loc.lng,
+                name: loc.label || 'Your Live GPS Location',
+                isGPS: true,
+            };
+            const btn = $('locateMeBtn');
+            if (btn) {
+                btn.classList.add('gps-active');
+                btn.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i> GPS Active';
+            }
+            if ($('statOriginLabel')) $('statOriginLabel').textContent = loc.shortLabel || 'Live GPS';
+            renderUserMarker();
+            renderMarkers();
+            if (shouldFly) {
+                map?.flyTo({ center: [loc.lng, loc.lat], zoom: 13.5, essential: true });
+            }
+        };
+
+        if (typeof NaviLocation !== 'undefined') {
+            applyGlobalLoc(NaviLocation.get(), false);
+            window.addEventListener('navipulse:locationchange', (e) => {
+                applyGlobalLoc(e.detail?.location, Boolean(e.detail?.interactive));
+            });
         }
     });
 })();

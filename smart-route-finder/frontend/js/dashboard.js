@@ -234,6 +234,10 @@ function initIndiaMap() {
 
     setTimeout(() => map.resize(), 100);
     window.addEventListener('resize', () => map && map.resize());
+
+    if (typeof NaviLocation !== 'undefined') {
+        NaviLocation.attachMapMarker(mapCtrl, { flyZoom: 12.5 });
+    }
 }
 
 async function geocodeLocation(query) {
@@ -882,6 +886,23 @@ document.addEventListener('DOMContentLoaded', () => {
     loadRecentSearches();
     refreshSavedRouteKeys();
     applyIncomingRouteParams();
+
+    if (typeof NaviLocation !== 'undefined') {
+        const applyDashLoc = (loc, force = false) => {
+            if (!loc) return;
+            const srcEl = document.getElementById('source');
+            const label = loc.label && !loc.label.includes('Current Location')
+                ? loc.label
+                : `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`;
+            if (srcEl && (!srcEl.value.trim() || force)) {
+                srcEl.value = label;
+            }
+        };
+        applyDashLoc(NaviLocation.get(), false);
+        window.addEventListener('navipulse:locationchange', (e) => {
+            applyDashLoc(e.detail?.location, Boolean(e.detail?.interactive));
+        });
+    }
 
     const searchParams = sessionStorage.getItem('searchParams');
     if (searchParams) {

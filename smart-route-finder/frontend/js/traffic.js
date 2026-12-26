@@ -820,6 +820,15 @@ function requestCurrentLocationTraffic(isInitial = false) {
             const areaLabel = await reverseGeocodeLabel(lat, lon);
             if (isInitial && userOverrodeInitialView) return;
             const displayLabel = areaLabel.includes('Current Location') ? areaLabel : `${areaLabel} (Current Location)`;
+            if (typeof NaviLocation !== 'undefined') {
+                NaviLocation.setKnownLocation({
+                    lat,
+                    lng: lon,
+                    label: areaLabel,
+                    shortLabel: areaLabel.split(',')[0] || 'Current Location',
+                    timestamp: Date.now(),
+                }, false);
+            }
             await showTrafficAtCoords(lat, lon, displayLabel, 14);
         },
         async (err) => {
@@ -1020,6 +1029,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         requestCurrentLocationTraffic(true);
         updatePoiHint();
+
+        window.addEventListener('navipulse:locationchange', async (e) => {
+            if (!e.detail?.interactive || !e.detail?.location) return;
+            const loc = e.detail.location;
+            userOverrodeInitialView = true;
+            const lbl = loc.label?.includes('Current Location') ? loc.label : `${loc.label || 'Your Location'} (Current Location)`;
+            await showTrafficAtCoords(loc.lat, loc.lng, lbl, 14);
+        });
     } catch (err) {
         console.error('Traffic page init error:', err);
         setTrafficNote(`Traffic map error: ${err.message}`);

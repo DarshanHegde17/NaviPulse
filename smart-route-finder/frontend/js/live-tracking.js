@@ -119,6 +119,9 @@
         });
         map = mapCtrl.map;
         window.addEventListener('resize', () => map && map.resize());
+        if (typeof NaviLocation !== 'undefined') {
+            NaviLocation.attachMapMarker(mapCtrl, { flyZoom: 6 });
+        }
     }
 
     function bboxForRegion(key) {
