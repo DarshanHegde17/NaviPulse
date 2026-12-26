@@ -136,6 +136,16 @@ class API {
         return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.TRAINS_TRACK}?${qs}`);
     }
 
+    static async searchTrains(query) {
+        const qs = new URLSearchParams({ q: String(query || '').trim() });
+        return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.TRAINS_SEARCH}?${qs}`);
+    }
+
+    static async searchRailwayStations(query, limit = 15) {
+        const qs = new URLSearchParams({ q: String(query || '').trim(), limit: String(limit) });
+        return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.RAILWAY_STATIONS}?${qs}`);
+    }
+
     static async getNearestAirport(lat, lng, limit = 1) {
         const qs = new URLSearchParams({
             lat: String(lat),

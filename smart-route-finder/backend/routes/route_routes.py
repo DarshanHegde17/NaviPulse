@@ -1,4 +1,5 @@
 from flask import Blueprint, Response, request, jsonify
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import hmac
 import math
@@ -1718,32 +1719,38 @@ def get_railway_station_detail(code):
 
 @route_bp.route('/railway/station', methods=['GET'])
 def get_railway_station_trains():
-    """Live station board — Indian Rail API, IRCTC Connect, or NTES fallback."""
+    """Live station board — Indian Rail API, IRCTC Connect, or NTES fallback (55s live TTL)."""
     code = request.args.get('code', '').strip().upper()
-    hours = request.args.get('hours', '2').strip()
+    hours = request.args.get('hours', '4').strip()
     if not code:
         return jsonify({'error': 'code query required (station code, e.g. SBC)'}), 400
     if hours not in ('2', '4'):
-        hours = '2'
+        hours = '4'
 
-    cache_key = f'rail:{code}:{hours}'
-    cached = _cache_get(cache_key)
-    if cached is not None:
-        return jsonify(cached), 200
+    cache_key = f'rail-live:{code}:{hours}'
+    cached = _api_cache.get(cache_key)
+    if cached and time.time() - cached['ts'] < 55:
+        return jsonify(cached['data']), 200
 
     payload, error = _fetch_railway_station_trains(code, hours)
     if error:
         return jsonify({'error': error}), 502 if 'timed out' in str(error).lower() else 503
 
-    _cache_set(cache_key, payload)
+    station_meta = get_station_by_code(code)
+    if station_meta:
+        payload['station'] = station_meta
+
+    _api_cache[cache_key] = {'ts': time.time(), 'data': payload}
     return jsonify(payload), 200
 
 
-LIVE_TRAINS_CACHE_TTL = 45
+LIVE_TRAINS_CACHE_TTL = 55
 
-# Major hubs used to seed the India live train map (station-board based)
+# Expanded 20-hub India grid for "Where is My Train" live radar & station boards
 DEFAULT_TRAIN_HUBS = [
     'NDLS', 'CSTM', 'HWH', 'MAS', 'SBC', 'SC', 'ADI', 'PUNE',
+    'LKO', 'JP', 'CNB', 'PNBE', 'BBS', 'BPL', 'NGP', 'ERS',
+    'BZA', 'MYS', 'GHY', 'ASR',
 ]
 
 
@@ -1809,8 +1816,106 @@ def _ntes_date_today():
     return time.strftime('%d-%b-%Y')
 
 
-def _parse_ntes_live_track(data, train_no):
-    """Map NTES live_status payload → train map object with coordinates."""
+def _extract_ntes_route_stops(raw, last_code, next_code):
+    """Normalize station-by-station stops from NTES ShowFullRunJson / schedule."""
+    if not isinstance(raw, dict):
+        return [], []
+
+    items = (
+        raw.get('Stations')
+        or raw.get('VStations')
+        or raw.get('TrainRoute')
+        or raw.get('Route')
+        or raw.get('stations')
+        or raw.get('route')
+        or []
+    )
+    if not isinstance(items, list):
+        return [], []
+
+    stops = []
+    polyline = []
+    last_idx = -1
+    next_idx = -1
+
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        code = str(
+            item.get('STN')
+            or item.get('StationCode')
+            or item.get('stationCode')
+            or item.get('stnCode')
+            or ''
+        ).strip().upper()
+        if not code:
+            continue
+
+        slat, slng, db_name = _station_coords(code)
+        name = str(
+            item.get('STNN')
+            or item.get('StationName')
+            or item.get('stationName')
+            or item.get('stnName')
+            or db_name
+            or code
+        ).strip()
+
+        arr_flag = str(item.get('ARRFLAG') or item.get('arrFlag') or '').strip().lower() in ('1', 'y', 'yes', 'true')
+        dep_flag = str(item.get('DEPFLAG') or item.get('depFlag') or '').strip().lower() in ('1', 'y', 'yes', 'true')
+        if code == last_code:
+            last_idx = len(stops)
+        if code == next_code and next_idx == -1:
+            next_idx = len(stops)
+
+        sta = _railway_time_only(item.get('STA') or item.get('SchArr') or item.get('schArrTime'))
+        std = _railway_time_only(item.get('STD') or item.get('SchDep') or item.get('schDepTime'))
+        eta = _railway_time_only(item.get('ETA') or item.get('ACTARR') or item.get('ActArr') or item.get('actArr'))
+        etd = _railway_time_only(item.get('ETD') or item.get('ACTDEP') or item.get('ActDep') or item.get('actDep'))
+        pf = str(item.get('PF') or item.get('Platform') or item.get('platform') or '—').strip() or '—'
+        delay_val = item.get('DELAYARR') or item.get('DelayArr') or item.get('DELAYDEP') or item.get('DelayDep') or ''
+        dist_val = item.get('DIST') or item.get('Distance') or item.get('distance')
+        day_val = item.get('DAYCNT') or item.get('Day') or item.get('day')
+
+        if slat is not None and slng is not None:
+            polyline.append([slat, slng])
+
+        stops.append({
+            'code': code,
+            'name': name,
+            'lat': slat,
+            'lng': slng,
+            'sta': sta,
+            'std': std,
+            'eta': eta,
+            'etd': etd,
+            'platform': pf,
+            'delay': str(delay_val or '').strip() or 'On Time',
+            'distanceKm': dist_val,
+            'day': day_val,
+            'arrived': arr_flag,
+            'departed': dep_flag,
+            'passed': False,
+            'isCurrent': False,
+            'isNext': False,
+        })
+
+    if last_idx >= 0:
+        for i, st in enumerate(stops):
+            st['passed'] = i < last_idx
+            st['isCurrent'] = i == last_idx
+            st['isNext'] = i == (next_idx if next_idx >= 0 else last_idx + 1)
+    else:
+        for i, st in enumerate(stops):
+            st['passed'] = bool(st['departed'])
+            if st['arrived'] and not st['departed']:
+                st['isCurrent'] = True
+
+    return stops, polyline
+
+
+def _parse_ntes_live_track(data, train_no, schedule_raw=None):
+    """Map NTES live_status payload → train map object with coordinates + full route timeline."""
     if not isinstance(data, dict):
         return None
 
@@ -1851,6 +1956,10 @@ def _parse_ntes_live_track(data, train_no):
     else:
         status_label = 'On Time'
 
+    route_stops, route_polyline = _extract_ntes_route_stops(data, last_code, next_code)
+    if not route_stops and schedule_raw:
+        route_stops, route_polyline = _extract_ntes_route_stops(schedule_raw, last_code, next_code)
+
     return {
         'trainNo': str(data.get('TN') or train_no),
         'name': str(data.get('TNM') or data.get('TNH') or '—'),
@@ -1873,6 +1982,8 @@ def _parse_ntes_live_track(data, train_no):
         'nextLng': segment['nextLng'],
         'segmentProgress': segment['segmentProgress'],
         'progressPercent': segment['progressPercent'],
+        'routeStations': route_stops,
+        'routePolyline': route_polyline,
         'updated': data.get('LUPDT') or data.get('LTIME') or '—',
         'hub': last_code,
     }
@@ -1888,7 +1999,15 @@ def _fetch_ntes_track_train(train_no, date_str=None):
     try:
         client = NTESClient()
         raw = client.live_status(str(train_no), date_str)
-        parsed = _parse_ntes_live_track(raw, train_no)
+        sched_raw = None
+        if isinstance(raw, dict) and not (
+            raw.get('Stations') or raw.get('VStations') or raw.get('TrainRoute') or raw.get('stations')
+        ):
+            try:
+                sched_raw = client.schedule(str(train_no), date_str)
+            except Exception:
+                sched_raw = None
+        parsed = _parse_ntes_live_track(raw, train_no, schedule_raw=sched_raw)
         if not parsed:
             return None, 'Could not place train on map (station coordinates missing)'
         parsed['sourceApi'] = 'ntes'
@@ -1989,35 +2108,62 @@ def _track_train(train_no, date_str=None):
     return None, error or irctc_error or 'Train tracking unavailable'
 
 
+def _fetch_single_hub_board(code):
+    code = (code or '').strip().upper()
+    if not code:
+        return code, None, None, None, 'empty code'
+    lat, lng, station_name = _station_coords(code)
+    if lat is None:
+        return code, None, None, None, f'{code}: no coordinates'
+
+    board, error = _fetch_ntes_station(code, 4)
+    if board is None:
+        board, error = _fetch_railway_station_trains(code, 4)
+    if error or not board:
+        return code, lat, lng, station_name, error or 'empty'
+    return code, lat, lng, station_name, board
+
+
 def _live_trains_from_hubs(hub_codes):
-    """Aggregate live station boards onto a map using station lat/lng."""
+    """Aggregate live station boards onto a map in parallel using station lat/lng."""
     trains_by_no = {}
+    station_boards = []
     hubs_ok = []
     errors = []
 
-    for code in hub_codes:
-        code = (code or '').strip().upper()
-        if not code:
-            continue
-        lat, lng, station_name = _station_coords(code)
-        if lat is None:
-            errors.append(f'{code}: no coordinates')
+    cleaned = [c.strip().upper() for c in hub_codes if c and c.strip()]
+    results_by_code = {}
+    with ThreadPoolExecutor(max_workers=min(10, max(1, len(cleaned)))) as pool:
+        futures = {pool.submit(_fetch_single_hub_board, code): code for code in cleaned}
+        for fut in as_completed(futures):
+            code = futures[fut]
+            try:
+                results_by_code[code] = fut.result()
+            except Exception as exc:
+                results_by_code[code] = (code, None, None, None, str(exc))
+
+    for code in cleaned:
+        _, lat, lng, station_name, board_or_err = results_by_code.get(code, (code, None, None, None, 'missing'))
+        if not isinstance(board_or_err, dict):
+            errors.append(f'{code}: {board_or_err}')
             continue
 
-        # Prefer NTES first for the live map (faster / more reliable than IRCTC SSL)
-        board, error = _fetch_ntes_station(code, 2)
-        if board is None:
-            board, error = _fetch_railway_station_trains(code, 2)
-        if error or not board:
-            errors.append(f'{code}: {error or "empty"}')
-            continue
-
+        board = board_or_err
         hubs_ok.append(code)
-        for item in board.get('trains') or []:
+        station_trains = board.get('trains') or []
+        station_boards.append({
+            'code': code,
+            'name': station_name or code,
+            'lat': lat,
+            'lng': lng,
+            'trainCount': len(station_trains),
+            'trains': station_trains[:40],
+        })
+
+        for item in station_trains:
             train_no = str(item.get('trainNo') or '').strip()
             if not train_no or train_no == '—':
                 continue
-            # Prefer first sighting; later hubs skip duplicates
             if train_no in trains_by_no:
                 continue
             tlat, tlng = _jitter_coords(lat, lng, train_no)
@@ -2047,9 +2193,10 @@ def _live_trains_from_hubs(hub_codes):
     return {
         'trains': list(trains_by_no.values()),
         'count': len(trains_by_no),
+        'stationBoards': station_boards,
         'hubs': hubs_ok,
         'hubErrors': errors[:8],
-        'note': 'Positions are station-based (last reported / board hub), not continuous GPS.',
+        'note': 'Live station-based positions & boards (updates every 1 min).',
         'source': 'ntes-station-boards',
         'time': int(time.time()),
     }
@@ -2084,9 +2231,53 @@ def get_live_trains():
     return jsonify(payload), 200
 
 
+@route_bp.route('/trains/search', methods=['GET'])
+def search_live_trains_by_query():
+    """Search Indian trains by train number or train name (Where-is-my-Train autocomplete)."""
+    q = request.args.get('q', '').strip()
+    if len(q) < 2:
+        return jsonify({'trains': [], 'query': q}), 200
+
+    cache_key = f'trains-search:{q.lower()}'
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return jsonify(cached), 200
+
+    try:
+        from ntes import NTESClient
+        raw = NTESClient().search(q)
+    except Exception as exc:
+        return jsonify({'error': str(exc), 'trains': []}), 502
+
+    items = []
+    if isinstance(raw, dict):
+        items = raw.get('Trains') or raw.get('trains') or raw.get('TrainList') or []
+    elif isinstance(raw, list):
+        items = raw
+
+    results = []
+    for item in items[:20]:
+        if not isinstance(item, dict):
+            continue
+        tno = str(item.get('TrainNo') or item.get('trainNo') or item.get('TN') or '').strip()
+        if not tno:
+            continue
+        results.append({
+            'trainNo': tno,
+            'name': str(item.get('TrainName') or item.get('trainName') or item.get('TNM') or '—').strip(),
+            'source': str(item.get('Source') or item.get('SRC') or '—').strip(),
+            'destination': str(item.get('Destination') or item.get('DSTN') or '—').strip(),
+            'type': str(item.get('TrainType') or item.get('Type') or '').strip(),
+        })
+
+    payload = {'trains': results, 'count': len(results), 'query': q}
+    _cache_set(cache_key, payload)
+    return jsonify(payload), 200
+
+
 @route_bp.route('/trains/track', methods=['GET'])
 def track_live_train():
-    """Track one train by number and place it at last reported station."""
+    """Track one train by number and place it at last reported station (1-min live TTL)."""
     train_no = request.args.get('number', '').strip()
     date_str = request.args.get('date', '').strip() or None
     if not train_no or not train_no.isdigit() or len(train_no) not in (4, 5):
@@ -2094,7 +2285,7 @@ def track_live_train():
 
     cache_key = f'train-track:{train_no}:{date_str or "today"}'
     cached = _api_cache.get(cache_key)
-    if cached and time.time() - cached['ts'] < 30:
+    if cached and time.time() - cached['ts'] < 50:
         return jsonify(cached['data']), 200
 
     payload, error = _track_train(train_no, date_str)

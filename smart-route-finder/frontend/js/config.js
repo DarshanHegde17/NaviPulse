@@ -22,6 +22,7 @@ const API_CONFIG = {
             FLIGHTS_TRACK: '/routes/flights/track',
             TRAINS_LIVE: '/routes/trains/live',
             TRAINS_TRACK: '/routes/trains/track',
+            TRAINS_SEARCH: '/routes/trains/search',
             NEAREST_AIRPORT: '/routes/nearest/airport',
             NEAREST_STATION: '/routes/nearest/station',
             LIVE_SUMMARY: '/routes/live/summary',

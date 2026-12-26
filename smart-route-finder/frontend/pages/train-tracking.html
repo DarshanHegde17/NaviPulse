@@ -45,23 +45,57 @@
         .theme-light .tagline { color: #6b7280; }
         .theme-light .logo span:first-child { color: #111; }
         .top-chrome > * { pointer-events: auto; }
+        .search-wrap { position: relative; flex: 1; min-width: 210px; max-width: 310px; }
         .search-box {
-            flex: 1; max-width: 380px;
-            display: flex; align-items: center; gap: 10px;
+            width: 100%;
+            display: flex; align-items: center; gap: 8px;
             background: rgba(12, 12, 12, 0.92); border: 1px solid #333;
-            border-radius: 12px; padding: 0 14px; backdrop-filter: blur(10px);
+            border-radius: 12px; padding: 0 12px; backdrop-filter: blur(10px);
         }
         .search-box i { color: #ff6a00; }
         .search-box input {
-            flex: 1; border: none; background: transparent; color: #fff;
-            padding: 12px 0; font-size: 13px; outline: none;
+            flex: 1; min-width: 0; border: none; background: transparent; color: #fff;
+            padding: 11px 0; font-size: 12px; outline: none;
         }
-        .search-box input::placeholder { color: #666; }
+        .search-box input::placeholder { color: #777; }
         .search-box button {
             border: none; background: #ff6a00; color: #fff;
-            border-radius: 8px; padding: 7px 12px; font-size: 12px;
-            font-weight: 600; cursor: pointer;
+            border-radius: 8px; padding: 6px 10px; font-size: 11px;
+            font-weight: 600; cursor: pointer; white-space: nowrap;
         }
+        .search-dropdown {
+            position: absolute; top: calc(100% + 6px); left: 0; right: 0;
+            background: rgba(14, 14, 18, 0.98); border: 1px solid #333;
+            border-radius: 12px; max-height: 260px; overflow-y: auto;
+            z-index: 1200; display: none; box-shadow: 0 10px 28px rgba(0,0,0,0.65);
+        }
+        .search-dropdown.open { display: block; }
+        .search-opt {
+            padding: 9px 12px; border-bottom: 1px solid #1f1f24; cursor: pointer; font-size: 12px;
+        }
+        .search-opt:last-child { border-bottom: none; }
+        .search-opt:hover { background: rgba(255,106,0,0.16); }
+        .search-opt strong { color: #ff6a00; }
+        .search-opt small { display: block; color: #9ca3af; font-size: 11px; }
+        .station-pin {
+            display: inline-flex; align-items: center; gap: 5px;
+            background: rgba(15, 23, 42, 0.94); color: #f8fafc;
+            border: 1.5px solid #38bdf8; border-radius: 999px;
+            padding: 3px 9px; font-size: 10px; font-weight: 700;
+            cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,0.55); white-space: nowrap;
+        }
+        .station-pin:hover, .station-pin.selected {
+            background: #0284c7; border-color: #ffffff;
+        }
+        .station-pin .stn-count {
+            background: #ff6a00; color: #fff; border-radius: 999px;
+            padding: 1px 5px; font-size: 9px;
+        }
+        .refresh-mini-btn {
+            border: 1px solid #333; background: #1a1a1a; color: #ddd;
+            border-radius: 8px; padding: 4px 8px; font-size: 11px; cursor: pointer;
+        }
+        .refresh-mini-btn:hover { border-color: #ff6a00; color: #fff; }
         .live-badge {
             display: flex; align-items: center; gap: 8px;
             background: rgba(12, 12, 12, 0.92); border: 1px solid #333;
@@ -101,12 +135,46 @@
         .stats-bar strong { color: #ff6a00; font-size: 16px; display: block; }
         .stats-bar span { color: #888; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; }
         .detail-panel {
-            position: absolute; top: 70px; right: 14px; width: 330px; max-height: calc(100% - 120px);
+            position: absolute; top: 70px; right: 14px; width: 375px; max-height: calc(100% - 120px);
             z-index: 1000; background: rgba(10, 10, 12, 0.96); border: 1px solid #2a2a2a;
             border-radius: 16px; overflow: hidden; backdrop-filter: blur(14px);
             transform: translateX(110%); opacity: 0; transition: transform 0.35s cubic-bezier(0.25, 1, 0.5, 1), opacity 0.3s;
             display: flex; flex-direction: column;
         }
+        .wimt-banner {
+            background: rgba(0, 180, 216, 0.1); border: 1px solid rgba(0, 180, 216, 0.35);
+            border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px;
+        }
+        .wimt-progress-bar {
+            height: 6px; border-radius: 999px; background: #1f2937; overflow: hidden; margin-top: 8px;
+        }
+        .wimt-progress-fill {
+            height: 100%; background: linear-gradient(90deg, #36d636, #00b4d8); border-radius: 999px;
+        }
+        .wimt-timeline {
+            margin-top: 12px; border-top: 1px solid #222; padding-top: 10px;
+        }
+        .wimt-stop {
+            position: relative; padding: 8px 8px 8px 24px; border-left: 2px solid #2a2a2a;
+            margin-left: 8px; cursor: pointer; font-size: 12px; border-radius: 0 8px 8px 0;
+        }
+        .wimt-stop:hover { background: rgba(255,255,255,0.04); }
+        .wimt-stop.passed { border-left-color: #36d636; opacity: 0.72; }
+        .wimt-stop.current { border-left-color: #00b4d8; background: rgba(0, 180, 216, 0.12); }
+        .wimt-stop.next { border-left-color: #ff6a00; }
+        .wimt-dot {
+            position: absolute; left: -7px; top: 12px; width: 12px; height: 12px;
+            border-radius: 50%; background: #374151; border: 2px solid #111;
+        }
+        .wimt-stop.passed .wimt-dot { background: #36d636; }
+        .wimt-stop.current .wimt-dot { background: #00b4d8; box-shadow: 0 0 0 4px rgba(0,180,216,0.3); }
+        .wimt-stop.next .wimt-dot { background: #ff6a00; }
+        .station-train-card {
+            padding: 10px; border: 1px solid #222; border-radius: 10px;
+            margin-bottom: 8px; cursor: pointer; background: rgba(255,255,255,0.02);
+            transition: 0.15s; font-size: 12px;
+        }
+        .station-train-card:hover { border-color: #ff6a00; background: rgba(255,106,0,0.08); }
         .detail-panel.open { transform: translateX(0); opacity: 1; }
         .detail-head {
             padding: 16px 18px; border-bottom: 1px solid #222;
@@ -191,14 +259,27 @@
             <div id="trainMap"></div>
 
             <div class="top-chrome">
-                <div class="search-box">
-                    <i class="fa-solid fa-magnifying-glass"></i>
-                    <input type="text" id="trainSearch" placeholder="Train number (e.g. 12301)" autocomplete="off">
-                    <button type="button" id="trainSearchBtn">Track</button>
+                <div class="search-wrap">
+                    <div class="search-box">
+                        <i class="fa-solid fa-train"></i>
+                        <input type="text" id="trainSearch" placeholder="Train no or name (12301, Rajdhani…)" autocomplete="off">
+                        <button type="button" id="trainSearchBtn">Track</button>
+                    </div>
+                    <div class="search-dropdown" id="trainDropdown"></div>
+                </div>
+                <div class="search-wrap">
+                    <div class="search-box">
+                        <i class="fa-solid fa-building"></i>
+                        <input type="text" id="stationSearch" placeholder="Station (SBC, NDLS, Howrah…)" autocomplete="off">
+                        <button type="button" id="stationSearchBtn" style="background:#0284c7;">Trains</button>
+                    </div>
+                    <div class="search-dropdown" id="stationDropdown"></div>
                 </div>
                 <div class="live-badge" id="liveBadge">
                     <span class="pulse-dot" id="liveDot"></span>
                     <span id="liveLabel">Connecting…</span>
+                    <span id="countdownLabel" style="color:#9ca3af;font-size:11px;">(60s)</span>
+                    <button type="button" class="refresh-mini-btn" id="refreshTrainsBtn" title="Refresh now"><i class="fa-solid fa-rotate"></i></button>
                 </div>
                 <div class="map-mode-group">
                     <button type="button" class="np-map-btn active" data-basemap="google"><i class="fa-solid fa-map-location-dot"></i> Google Map</button>
@@ -209,7 +290,7 @@
                 </div>
             </div>
 
-            <div class="map-note">Station-based live positions (NTES) — not continuous GPS</div>
+            <div class="map-note">1-min live NTES updates · Click any station badge or train pin for live status &amp; full route</div>
             <div class="map-toast" id="mapToast"></div>
 
             <aside class="detail-panel" id="detailPanel">
@@ -230,7 +311,7 @@
             </div>
 
             <div class="region-bar" id="regionBar">
-                <button type="button" class="region-btn active" data-region="india">India hubs</button>
+                <button type="button" class="region-btn active" data-region="india">All India Hubs</button>
                 <button type="button" class="region-btn" data-region="north">North</button>
                 <button type="button" class="region-btn" data-region="west">West</button>
                 <button type="button" class="region-btn" data-region="south">South</button>
@@ -247,6 +328,6 @@
     <script src="../js/auth.js?v=20261226g"></script>
     <script src="../js/theme.js?v=20261226g"></script>
     <script src="../js/location.js?v=20261226g"></script>
-    <script src="../js/train-tracking.js?v=20261226g"></script>
+    <script src="../js/train-tracking.js?v=20261226h"></script>
 </body>
 </html>
