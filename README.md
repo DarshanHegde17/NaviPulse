@@ -412,6 +412,13 @@ For issues and questions:
 
 ## ▶️ Quick Run Commands (Windows PowerShell)
 
+### ⚡ One Command to Run the Full Project (Recommended)
+Run from `d:\NaviPulse` (starts Backend API on `http://127.0.0.1:5000` + Frontend on `http://localhost:8000` together):
+```powershell
+python d:\NaviPulse\run.py
+```
+*(First time installing Python packages? Run `python d:\NaviPulse\run.py --install`, or double-click `d:\NaviPulse\start.bat`.)*
+
 ### 1. Start MongoDB (if not already running as a service)
 ```powershell
 mongod
@@ -450,10 +457,7 @@ run this
 
 termenal 1
 
-cd d:\NaviPulse\smart-route-finder\backend
-pip install -r requirements.txt
-python app.py
-
+python d:\NaviPulse\run.py
 
 termenal2
 cd d:\NaviPulse\smart-route-finder\frontend
