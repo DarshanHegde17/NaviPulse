@@ -407,3 +407,59 @@ For issues and questions:
 ---
 
 **Made with ❤️ for MCA Final Year Project 2026**
+
+---
+
+## ▶️ Quick Run Commands (Windows PowerShell)
+
+### 1. Start MongoDB (if not already running as a service)
+```powershell
+mongod
+```
+
+### 2. Start the Backend API (`http://localhost:5000`)
+Open **Terminal 1** in `d:\NaviPulse`:
+```powershell
+cd d:\NaviPulse\smart-route-finder\backend
+pip install -r requirements.txt
+python app.py
+```
+
+### 3. Start the Frontend Server (`http://localhost:8000`)
+Open **Terminal 2** in `d:\NaviPulse`:
+```powershell
+cd d:\NaviPulse\smart-route-finder\frontend
+python -m http.server 8000
+```
+
+### 4. Open in Browser
+- **Home Page:** `http://localhost:8000/index.html`
+- **3D Route Dashboard:** `http://localhost:8000/pages/dashboard.html`
+- **Bengaluru Smart Map (EV & Fuel):** `http://localhost:8000/pages/bengaluru-map.html`
+- **3D Live Traffic:** `http://localhost:8000/pages/traffic.html`
+- **3D Command Center:** `http://localhost:8000/pages/command-center.html`
+- **3D Live Flight Tracking:** `http://localhost:8000/pages/live-tracking.html`
+- **3D Live Train Tracking:** `http://localhost:8000/pages/train-tracking.html`
+
+
+
+
+##
+run this 
+
+
+termenal 1
+
+cd d:\NaviPulse\smart-route-finder\backend
+pip install -r requirements.txt
+python app.py
+
+
+termenal2
+cd d:\NaviPulse\smart-route-finder\frontend
+python -m http.server 8000
+
+
+http://localhost:8000/index.html
+
+http://localhost:8000

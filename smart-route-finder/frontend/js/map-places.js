@@ -1,5 +1,5 @@
 /**
- * Shared detailed basemap (road names) + nearby OSM places for Dashboard & Traffic maps.
+ * Shared nearby OSM places (hotels, schools, shops, hospitals) + basemap bridge for MapLibre 3D maps.
  */
 const MapPlaces = (function () {
     const POI_MIN_ZOOM = 13;
@@ -11,6 +11,11 @@ const MapPlaces = (function () {
         school: { icon: 'fa-school', color: '#3b82f6', label: 'School' },
         shop: { icon: 'fa-store', color: '#a855f7', label: 'Shop' },
         hospital: { icon: 'fa-hospital', color: '#ef4444', label: 'Hospital' },
+    };
+
+    const BASEMAP_STYLES = {
+        streets: { label: '3D Map', icon: 'fa-cube' },
+        satellite: { label: 'Satellite', icon: 'fa-satellite' },
     };
 
     async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
@@ -113,200 +118,62 @@ out center 200;`;
         return parseOverpassPlaces(data.elements);
     }
 
-    function ensurePanes(map, extraPanes = []) {
-        const defaults = [
-            ['labelsPane', 480],
-            ['poiPane', 500],
-            ['routesPane', 550],
-        ];
-        [...defaults, ...extraPanes].forEach(([name, z]) => {
-            if (!map.getPane(name)) {
-                map.createPane(name);
-                map.getPane(name).style.zIndex = String(z);
-            }
-        });
-    }
-
-    const ESRI_ATTRIBUTION =
-        'Tiles &copy; Esri — Source: Esri, Maxar, Earthstar Geographics, USDA, USGS, AeroGRID, IGN, GIS User Community';
-
-    const BASEMAP_STYLES = {
-        streets: {
-            label: 'Map',
-            icon: 'fa-map',
-        },
-        satellite: {
-            label: 'Satellite',
-            icon: 'fa-satellite',
-        },
-    };
-
-    function attachDetailedBasemap(map, extraPanes = [], options = {}) {
-        ensurePanes(map, extraPanes);
-
-        let currentStyle = options.initialStyle || 'satellite';
-        let baseLayer = null;
-        let roadOverlayLayer = null;
-        let labelsLayer = null;
-
-        function clearBasemapLayers() {
-            [baseLayer, roadOverlayLayer, labelsLayer].forEach((layer) => {
-                if (layer && map.hasLayer(layer)) map.removeLayer(layer);
-            });
-            baseLayer = null;
-            roadOverlayLayer = null;
-            labelsLayer = null;
-        }
-
-        function applyBasemapStyle(styleName) {
-            clearBasemapLayers();
-            currentStyle = styleName;
-
-            if (styleName === 'satellite') {
-                baseLayer = L.tileLayer(
-                    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-                    {
-                        attribution: ESRI_ATTRIBUTION,
-                        maxZoom: 19,
-                    }
-                ).addTo(map);
-
-                roadOverlayLayer = L.tileLayer(
-                    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
-                    {
-                        pane: 'labelsPane',
-                        maxZoom: 19,
-                        opacity: 0.72,
-                    }
-                ).addTo(map);
-
-                labelsLayer = L.tileLayer(
-                    'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
-                    {
-                        pane: 'labelsPane',
-                        maxZoom: 19,
-                        opacity: 0.88,
-                    }
-                ).addTo(map);
-            } else {
-                baseLayer = L.tileLayer(
-                    'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-                    {
-                        attribution: '&copy; OpenStreetMap &copy; CARTO',
-                        subdomains: 'abcd',
-                        maxZoom: 20,
-                    }
-                ).addTo(map);
-
-                labelsLayer = L.tileLayer(
-                    'https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png',
-                    {
-                        pane: 'labelsPane',
-                        subdomains: 'abcd',
-                        maxZoom: 20,
-                        opacity: 1,
-                    }
-                ).addTo(map);
-            }
-
-            raiseLabels();
-        }
-
-        function raiseLabels() {
-            if (roadOverlayLayer && typeof roadOverlayLayer.bringToFront === 'function') {
-                roadOverlayLayer.bringToFront();
-            }
-            if (labelsLayer && typeof labelsLayer.bringToFront === 'function') {
-                labelsLayer.bringToFront();
-            }
-        }
-
-        function setBasemapStyle(styleName) {
-            if (!BASEMAP_STYLES[styleName] || styleName === currentStyle) return currentStyle;
-            applyBasemapStyle(styleName);
-            return currentStyle;
-        }
-
-        function getBasemapStyle() {
-            return currentStyle;
-        }
-
-        function isSatellite() {
-            return currentStyle === 'satellite';
-        }
-
-        applyBasemapStyle(currentStyle);
-
-        return {
-            get baseLayer() {
-                return baseLayer;
-            },
-            get labelsLayer() {
-                return labelsLayer;
-            },
-            raiseLabels,
-            setBasemapStyle,
-            getBasemapStyle,
-            isSatellite,
-            BASEMAP_STYLES,
-        };
-    }
-
-    function createPoiIcon(type) {
+    function createPoiElement(type) {
         const style = POI_STYLES[type] || POI_STYLES.shop;
-        return L.divIcon({
-            className: 'poi-marker-wrap',
-            html: `<span class="poi-marker" style="background:${style.color}"><i class="fa-solid ${style.icon}"></i></span>`,
-            iconSize: [26, 26],
-            iconAnchor: [13, 13],
-            popupAnchor: [0, -12],
-        });
+        const wrap = document.createElement('div');
+        wrap.className = 'poi-marker-wrap';
+        wrap.innerHTML = `<span class="poi-marker" style="background:${style.color};cursor:pointer;"><i class="fa-solid ${style.icon}"></i></span>`;
+        return wrap;
     }
 
-    function createController(map, options = {}) {
-        const { raiseLabels = () => {}, onCountChange = null, onStatusChange = null } = options;
+    function createController(mapCtrlOrMap, options = {}) {
+        const isWrapper = Boolean(mapCtrlOrMap && mapCtrlOrMap.map);
+        const map = isWrapper ? mapCtrlOrMap.map : mapCtrlOrMap;
+        const bindHoverTip = isWrapper ? mapCtrlOrMap.bindHoverTip : null;
+        const { onCountChange = null, onStatusChange = null } = options;
 
         let showPlaces = options.showPlaces !== false;
-        let poiLayer = L.layerGroup([], { pane: 'poiPane' }).addTo(map);
+        let poiMarkers = [];
         let poiDebounceTimer = null;
         let poiFetchInFlight = false;
         let lastPlacesData = [];
         let lastPoiCount = 0;
 
+        function clearMarkers() {
+            poiMarkers.forEach((m) => m.remove());
+            poiMarkers = [];
+        }
+
         function renderMarkers(places) {
-            poiLayer.clearLayers();
-            const showNames = map.getZoom() >= 16;
+            clearMarkers();
+            const showNames = map.getZoom() >= 15.5;
 
             places.forEach((place) => {
                 const style = POI_STYLES[place.type] || POI_STYLES.shop;
-                const marker = L.marker([place.lat, place.lon], {
-                    icon: createPoiIcon(place.type),
-                    pane: 'poiPane',
-                });
-                marker.bindPopup(
+                const el = createPoiElement(place.type);
+                const popup = new maplibregl.Popup({ offset: 16 }).setHTML(
                     `<b>${place.name}</b><br><span style="color:${style.color}">${style.label}</span>` +
                         (place.detail ? `<br><small>${place.detail}</small>` : '')
                 );
-                if (showNames) {
-                    marker.bindTooltip(place.name, {
-                        permanent: false,
-                        direction: 'top',
-                        className: 'poi-name-tooltip',
-                        offset: [0, -10],
-                    });
+                const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+                    .setLngLat([place.lon, place.lat])
+                    .setPopup(popup)
+                    .addTo(map);
+
+                if (showNames && bindHoverTip) {
+                    bindHoverTip(marker, place.name);
                 }
-                marker.addTo(poiLayer);
+                poiMarkers.push(marker);
             });
 
             lastPlacesData = places;
             lastPoiCount = places.length;
-            raiseLabels();
             if (onCountChange) onCountChange(lastPoiCount);
         }
 
         async function refresh() {
             if (!showPlaces) {
-                poiLayer.clearLayers();
+                clearMarkers();
                 lastPlacesData = [];
                 lastPoiCount = 0;
                 if (onCountChange) onCountChange(0);
@@ -314,7 +181,7 @@ out center 200;`;
             }
 
             if (map.getZoom() < POI_MIN_ZOOM) {
-                poiLayer.clearLayers();
+                clearMarkers();
                 lastPlacesData = [];
                 lastPoiCount = 0;
                 if (onCountChange) onCountChange(0);
@@ -329,33 +196,42 @@ out center 200;`;
             let west = bounds.getWest();
             let north = bounds.getNorth();
             let east = bounds.getEast();
-            const maxSpan = 0.1;
-            if (north - south > maxSpan || east - west > maxSpan) {
-                const center = bounds.getCenter();
-                south = center.lat - maxSpan / 2;
-                north = center.lat + maxSpan / 2;
-                west = center.lng - maxSpan / 2;
-                east = center.lng + maxSpan / 2;
+            const maxSpan = 0.08;
+            if (north - south > maxSpan) {
+                const c = (north + south) / 2;
+                south = c - maxSpan / 2;
+                north = c + maxSpan / 2;
             }
-
-            const bboxStr = `${south},${west},${north},${east}`;
-            const path = API_CONFIG.ENDPOINTS.ROUTES.PLACES_NEARBY;
-            const url = `${API_CONFIG.BASE_URL}${path}?bbox=${encodeURIComponent(bboxStr)}`;
+            if (east - west > maxSpan) {
+                const c = (east + west) / 2;
+                west = c - maxSpan / 2;
+                east = c + maxSpan / 2;
+            }
 
             poiFetchInFlight = true;
             if (onStatusChange) onStatusChange('loading');
 
             try {
-                let places = [];
+                let places = null;
                 try {
-                    const res = await fetchWithTimeout(url);
+                    const qs = new URLSearchParams({
+                        south: String(south),
+                        west: String(west),
+                        north: String(north),
+                        east: String(east),
+                    });
+                    const res = await fetchWithTimeout(
+                        `${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.ROUTES.PLACES_NEARBY}?${qs}`
+                    );
                     const data = await res.json();
-                    if (res.ok) {
-                        places = data.places || [];
-                    } else if (res.status !== 400) {
-                        throw new Error(data?.error || `HTTP ${res.status}`);
+                    if (res.ok && Array.isArray(data.places)) {
+                        places = data.places;
                     }
-                } catch (backendErr) {
+                } catch (_) {
+                    places = null;
+                }
+
+                if (places === null) {
                     places = await fetchPoisFromOverpassDirect(south, west, north, east);
                 }
 
@@ -387,7 +263,7 @@ out center 200;`;
         function setShowPlaces(enabled) {
             showPlaces = enabled;
             if (!enabled) {
-                poiLayer.clearLayers();
+                clearMarkers();
                 lastPlacesData = [];
                 lastPoiCount = 0;
                 if (onCountChange) onCountChange(0);
@@ -402,7 +278,7 @@ out center 200;`;
             setShowPlaces,
             refresh,
             getCount: () => lastPoiCount,
-            raiseLabels,
+            raiseLabels: () => {},
         };
     }
 
@@ -410,7 +286,6 @@ out center 200;`;
         POI_MIN_ZOOM,
         POI_STYLES,
         BASEMAP_STYLES,
-        attachDetailedBasemap,
         createController,
         fetchWithTimeout,
         NOMINATIM_HEADERS,

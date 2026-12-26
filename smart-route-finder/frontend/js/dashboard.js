@@ -1,23 +1,23 @@
 // Dashboard JavaScript
 
 let map;
-let routeLayer;
-let markerLayer;
-let cityMarkerLayer;
+let mapCtrl = null;
+let routeMarkers = [];
+let endpointMarkers = [];
+let cityMarkers = [];
+let viaMarkers = [];
 let currentRoutes = [];
 let currentSearchData = null;
-let routePolylines = {};
-let viaMarkerLayer;
+let routeDrawState = [];
 let selectedRouteId = null;
 let savedRouteKeys = new Set();
-let basemapCtrl = null;
 let placesCtrl = null;
 let dashboardShowPlaces = true;
 
 const ROUTE_COLORS = ['#ff6a00', '#4a9eff', '#36d636', '#e040fb', '#ffd600'];
 
 const INDIA_BOUNDS = [[6.5, 68.1], [35.7, 97.5]];
-const INDIA_CENTER = [20.5937, 78.9629];
+const INDIA_CENTER_LNGLAT = [78.9629, 20.5937];
 
 const INDIA_CITIES = [
     { name: 'New Delhi', coords: [28.6139, 77.2090] },
@@ -30,13 +30,11 @@ const INDIA_CITIES = [
     { name: 'Ahmedabad', coords: [23.0225, 72.5714] }
 ];
 
-function createOrangeIcon() {
-    return L.divIcon({
-        className: 'india-city-marker',
-        html: '<div style="width:10px;height:10px;background:#ff6a00;border:2px solid #fff;border-radius:50%;box-shadow:0 0 8px rgba(255,106,0,0.8);"></div>',
-        iconSize: [10, 10],
-        iconAnchor: [5, 5]
-    });
+function createOrangeMarkerElement() {
+    const el = document.createElement('div');
+    el.className = 'india-city-marker';
+    el.innerHTML = '<div style="width:10px;height:10px;background:#ff6a00;border:2px solid #fff;border-radius:50%;box-shadow:0 0 8px rgba(255,106,0,0.8);cursor:pointer;"></div>';
+    return el;
 }
 
 function updateDashboardMapLabel(poiCount) {
@@ -48,7 +46,7 @@ function updateDashboardMapLabel(poiCount) {
         return;
     }
     if (zoom < MapPlaces.POI_MIN_ZOOM) {
-        el.innerHTML = '<i class="fa-solid fa-location-dot"></i> Zoom in for roads, shops & hospitals';
+        el.innerHTML = '<i class="fa-solid fa-location-dot"></i> Zoom in for roads, 3D buildings &amp; places';
         return;
     }
     if (poiCount > 0) {
@@ -59,20 +57,31 @@ function updateDashboardMapLabel(poiCount) {
 }
 
 function updateCityMarkersVisibility() {
-    if (!map || !cityMarkerLayer) return;
+    if (!map) return;
     const showCities = map.getZoom() <= 8;
-    if (showCities) {
-        if (!map.hasLayer(cityMarkerLayer)) cityMarkerLayer.addTo(map);
-    } else if (map.hasLayer(cityMarkerLayer)) {
-        map.removeLayer(cityMarkerLayer);
-    }
+    cityMarkers.forEach((marker) => {
+        const el = marker.getElement();
+        if (el) el.style.display = showCities ? '' : 'none';
+    });
 }
 
 function setDashboardBasemap(style) {
-    basemapCtrl?.setBasemapStyle(style);
+    mapCtrl?.setBasemap(style);
     document.querySelectorAll('[data-basemap]').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.basemap === style);
     });
+}
+
+function toggleDashboard3D() {
+    if (!mapCtrl) return;
+    const enabled = mapCtrl.toggle3D();
+    const btn = document.getElementById('dashboard3DToggle');
+    if (btn) {
+        btn.classList.toggle('active', enabled);
+        btn.innerHTML = enabled
+            ? '<i class="fa-solid fa-cube"></i> 3D'
+            : '<i class="fa-solid fa-square"></i> 2D';
+    }
 }
 
 function toggleDashboardPlaces() {
@@ -86,22 +95,110 @@ function toggleDashboardPlaces() {
     updateDashboardMapLabel(placesCtrl?.getCount() || 0);
 }
 
+function buildRoutesFeatureCollection() {
+    return {
+        type: 'FeatureCollection',
+        features: routeDrawState.map((item) => {
+            const isSelected = selectedRouteId == null ? item.isRecommended : item.routeId === selectedRouteId;
+            return {
+                type: 'Feature',
+                properties: {
+                    route_id: item.routeId,
+                    color: item.color,
+                    width: isSelected ? 7 : 4,
+                    opacity: isSelected ? 0.95 : 0.42,
+                    is_selected: isSelected ? 1 : 0,
+                    popupHtml: item.popupHtml,
+                },
+                geometry: {
+                    type: 'LineString',
+                    coordinates: item.coords.map(([lat, lng]) => [lng, lat]),
+                },
+            };
+        }),
+    };
+}
+
+function syncRoutesLayer() {
+    if (!map || !mapCtrl?.isLoaded()) return;
+    const data = buildRoutesFeatureCollection();
+    const existingSource = map.getSource('np-routes');
+    if (existingSource) {
+        existingSource.setData(data);
+        return;
+    }
+
+    const beforeLabelId = mapCtrl.getFirstLabelLayerId();
+    map.addSource('np-routes', { type: 'geojson', data });
+
+    map.addLayer({
+        id: 'np-routes-dashed',
+        type: 'line',
+        source: 'np-routes',
+        filter: ['==', ['get', 'is_selected'], 0],
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+            'line-color': ['get', 'color'],
+            'line-width': ['get', 'width'],
+            'line-opacity': ['get', 'opacity'],
+            'line-dasharray': [2, 1.5],
+        },
+    }, beforeLabelId);
+
+    map.addLayer({
+        id: 'np-routes-solid',
+        type: 'line',
+        source: 'np-routes',
+        filter: ['==', ['get', 'is_selected'], 1],
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+            'line-color': ['get', 'color'],
+            'line-width': ['get', 'width'],
+            'line-opacity': ['get', 'opacity'],
+        },
+    }, beforeLabelId);
+
+    ['np-routes-dashed', 'np-routes-solid'].forEach((layerId) => {
+        map.on('click', layerId, (e) => {
+            const feature = e.features?.[0];
+            if (!feature) return;
+            const rid = Number(feature.properties.route_id);
+            if (!Number.isNaN(rid)) highlightRouteOnMap(rid, false);
+            new maplibregl.Popup({ offset: 12 })
+                .setLngLat(e.lngLat)
+                .setHTML(feature.properties.popupHtml || '')
+                .addTo(map);
+        });
+        map.on('mouseenter', layerId, () => {
+            map.getCanvas().style.cursor = 'pointer';
+        });
+        map.on('mouseleave', layerId, () => {
+            map.getCanvas().style.cursor = '';
+        });
+    });
+}
+
 function initIndiaMap() {
     const mapEl = document.getElementById('indiaMap');
     if (!mapEl || map) return;
 
-    map = L.map('indiaMap', {
-        center: INDIA_CENTER,
-        zoom: 5,
-        minZoom: 4,
+    mapCtrl = NaviMap3D.create({
+        container: 'indiaMap',
+        center: INDIA_CENTER_LNGLAT,
+        zoom: 4.5,
+        minZoom: 3.5,
         maxZoom: 19,
-        zoomControl: true,
-        attributionControl: true,
+        initialBasemap: 'google',
+        initial3D: true,
+        defaultPitch: 32,
+        defaultBearing: -6,
+        onStyleReady: () => {
+            syncRoutesLayer();
+        },
     });
+    map = mapCtrl.map;
 
-    basemapCtrl = MapPlaces.attachDetailedBasemap(map);
-    placesCtrl = MapPlaces.createController(map, {
-        raiseLabels: () => basemapCtrl.raiseLabels(),
+    placesCtrl = MapPlaces.createController(mapCtrl, {
         onCountChange: (n) => updateDashboardMapLabel(n),
         onStatusChange: (status, msg) => {
             if (status === 'error') {
@@ -112,17 +209,16 @@ function initIndiaMap() {
         },
     });
 
-    map.fitBounds(INDIA_BOUNDS, { padding: [20, 20] });
+    mapCtrl.fitBoundsLatLng(INDIA_BOUNDS, { padding: 20, duration: 0 });
 
-    cityMarkerLayer = L.layerGroup().addTo(map);
-    markerLayer = L.layerGroup().addTo(map);
-    routeLayer = L.layerGroup().addTo(map);
-    viaMarkerLayer = L.layerGroup().addTo(map);
-
-    INDIA_CITIES.forEach((city) => {
-        L.marker(city.coords, { icon: createOrangeIcon() })
-            .bindPopup(`<b style="color:#ff6a00;">${city.name}</b>`)
-            .addTo(cityMarkerLayer);
+    cityMarkers = INDIA_CITIES.map((city) => {
+        const popup = new maplibregl.Popup({ offset: 12 }).setHTML(
+            `<b style="color:#ff6a00;">${city.name}</b>`
+        );
+        return new maplibregl.Marker({ element: createOrangeMarkerElement(), anchor: 'center' })
+            .setLngLat([city.coords[1], city.coords[0]])
+            .setPopup(popup)
+            .addTo(map);
     });
 
     map.on('moveend', () => placesCtrl?.scheduleRefresh());
@@ -136,8 +232,8 @@ function initIndiaMap() {
     updateDashboardMapLabel(0);
     placesCtrl.scheduleRefresh();
 
-    setTimeout(() => map.invalidateSize(), 100);
-    window.addEventListener('resize', () => map && map.invalidateSize());
+    setTimeout(() => map.resize(), 100);
+    window.addEventListener('resize', () => map && map.resize());
 }
 
 async function geocodeLocation(query) {
@@ -175,14 +271,21 @@ function decodePolyline(encoded) {
 }
 
 function clearMapRoutes() {
-    routePolylines = {};
-    if (routeLayer) routeLayer.clearLayers();
+    routeDrawState = [];
+    routeMarkers.forEach((m) => m.remove());
+    routeMarkers = [];
+    endpointMarkers.forEach((m) => m.remove());
+    endpointMarkers = [];
+    viaMarkers.forEach((m) => m.remove());
+    viaMarkers = [];
+    if (map && map.getSource('np-routes')) {
+        map.getSource('np-routes').setData({ type: 'FeatureCollection', features: [] });
+    }
 }
 
 function drawAllRoutesOnMap(data) {
     if (!map) initIndiaMap();
     clearMapRoutes();
-    markerLayer.clearLayers();
 
     const routes = data.routes || [];
     const origin = data.origin?.coordinates;
@@ -195,35 +298,31 @@ function drawAllRoutesOnMap(data) {
 
         const color = route.color || ROUTE_COLORS[index % ROUTE_COLORS.length];
         const isRecommended = route.is_recommended || data.recommendations?.best?.route_index === index;
-        const weight = isRecommended ? 6 : 4;
-        const opacity = isRecommended ? 1 : 0.55;
-
-        const polyline = L.polyline(coords, {
-            color,
-            weight,
-            opacity,
-            dashArray: isRecommended ? null : '8 6',
-            pane: 'routesPane',
-        }).addTo(routeLayer);
-
-        polyline.bindPopup(`
+        const popupHtml = `
             <b style="color:${color}">${route.route_name}</b><br>
             ${route.distance.text} · ${route.duration.text}<br>
             Traffic: ${route.traffic.status}<br>
             Roads: ${route.road_quality?.rating || '—'}
-        `);
+        `;
 
-        routePolylines[route.route_id] = { polyline, color, coords };
+        routeDrawState.push({
+            routeId: route.route_id,
+            color,
+            coords,
+            isRecommended,
+            popupHtml,
+        });
         allBounds.push(...coords);
 
-        L.marker(coords[Math.floor(coords.length / 4)], {
-            icon: L.divIcon({
-                className: 'route-number-marker',
-                html: `<div style="background:${color};color:#fff;font-size:11px;font-weight:bold;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4);">${index + 1}</div>`,
-                iconSize: [22, 22],
-                iconAnchor: [11, 11],
-            }),
-        }).addTo(routeLayer);
+        const badgeCoord = coords[Math.floor(coords.length / 4)];
+        const badgeEl = document.createElement('div');
+        badgeEl.className = 'route-number-marker';
+        badgeEl.innerHTML = `<div style="background:${color};color:#fff;font-size:11px;font-weight:bold;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.4);cursor:pointer;">${index + 1}</div>`;
+        badgeEl.addEventListener('click', () => highlightRouteOnMap(route.route_id, false));
+        const badgeMarker = new maplibregl.Marker({ element: badgeEl, anchor: 'center' })
+            .setLngLat([badgeCoord[1], badgeCoord[0]])
+            .addTo(map);
+        routeMarkers.push(badgeMarker);
     });
 
     const startLat = origin?.lat;
@@ -232,32 +331,33 @@ function drawAllRoutesOnMap(data) {
     const endLng = dest?.lng;
 
     if (startLat != null && startLng != null) {
-        L.marker([startLat, startLng], {
-            icon: L.divIcon({
-                className: '',
-                html: '<div style="background:#36d636;color:#000;font-size:11px;font-weight:bold;padding:4px 8px;border-radius:6px;">Start</div>',
-                iconAnchor: [20, 20],
-            }),
-        }).bindPopup(`<b>From:</b> ${data.origin.address}`).addTo(markerLayer);
+        const startEl = document.createElement('div');
+        startEl.innerHTML = '<div style="background:#36d636;color:#000;font-size:11px;font-weight:bold;padding:4px 8px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,0.45);cursor:pointer;">Start</div>';
+        const m = new maplibregl.Marker({ element: startEl, anchor: 'bottom' })
+            .setLngLat([startLng, startLat])
+            .setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(`<b>From:</b> ${escapeHtml(data.origin.address)}`))
+            .addTo(map);
+        endpointMarkers.push(m);
         allBounds.push([startLat, startLng]);
     }
 
     if (endLat != null && endLng != null) {
-        L.marker([endLat, endLng], {
-            icon: L.divIcon({
-                className: '',
-                html: '<div style="background:#ff2b1f;color:#fff;font-size:11px;font-weight:bold;padding:4px 8px;border-radius:6px;">End</div>',
-                iconAnchor: [20, 20],
-            }),
-        }).bindPopup(`<b>To:</b> ${data.destination.address}`).addTo(markerLayer);
+        const endEl = document.createElement('div');
+        endEl.innerHTML = '<div style="background:#ff2b1f;color:#fff;font-size:11px;font-weight:bold;padding:4px 8px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,0.45);cursor:pointer;">End</div>';
+        const m = new maplibregl.Marker({ element: endEl, anchor: 'bottom' })
+            .setLngLat([endLng, endLat])
+            .setPopup(new maplibregl.Popup({ offset: 14 }).setHTML(`<b>To:</b> ${escapeHtml(data.destination.address)}`))
+            .addTo(map);
+        endpointMarkers.push(m);
         allBounds.push([endLat, endLng]);
     }
 
+    syncRoutesLayer();
+
     if (allBounds.length) {
-        map.fitBounds(L.latLngBounds(allBounds), { padding: [50, 50] });
+        mapCtrl.fitBoundsLatLng(allBounds, { padding: 55 });
     }
 
-    basemapCtrl?.raiseLabels();
     updateCityMarkersVisibility();
     placesCtrl?.scheduleRefresh();
 
@@ -287,41 +387,33 @@ function renderViaPoints(viaPoints) {
 }
 
 function showViaMarkersOnMap(routeId) {
-    if (!viaMarkerLayer) return;
-    viaMarkerLayer.clearLayers();
+    viaMarkers.forEach((m) => m.remove());
+    viaMarkers = [];
     const route = currentRoutes[routeId];
-    if (!route?.via_points?.length) return;
+    if (!route?.via_points?.length || !map) return;
 
     route.via_points.forEach((v, i) => {
         if (v.lat == null || v.lng == null) return;
         const typeIcon = v.type === 'highway' ? '🛣' : v.type === 'city' ? '🏙' : v.type === 'toll' ? '⛽' : '📍';
-        L.marker([v.lat, v.lng], {
-            icon: L.divIcon({
-                className: 'via-map-marker',
-                html: `<div style="background:#1a1a1a;border:2px solid #ff6a00;color:#fff;font-size:10px;font-weight:bold;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;">${i + 1}</div>`,
-                iconSize: [20, 20],
-                iconAnchor: [10, 10],
-            }),
-        })
-            .bindPopup(`<b>${typeIcon} ${escapeHtml(v.name)}</b><br>${v.km != null ? v.km + ' km from start' : ''}`)
-            .addTo(viaMarkerLayer);
+        const el = document.createElement('div');
+        el.className = 'via-map-marker';
+        el.innerHTML = `<div style="background:#1a1a1a;border:2px solid #ff6a00;color:#fff;font-size:10px;font-weight:bold;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;">${i + 1}</div>`;
+        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+            .setLngLat([v.lng, v.lat])
+            .setPopup(
+                new maplibregl.Popup({ offset: 12 }).setHTML(
+                    `<b>${typeIcon} ${escapeHtml(v.name)}</b><br>${v.km != null ? v.km + ' km from start' : ''}`
+                )
+            )
+            .addTo(map);
+        viaMarkers.push(marker);
     });
 }
 
 function highlightRouteOnMap(routeId, scrollToMap = true) {
     selectedRouteId = routeId;
     showViaMarkersOnMap(routeId);
-
-    Object.entries(routePolylines).forEach(([id, { polyline, color }]) => {
-        const isSelected = parseInt(id, 10) === routeId;
-        polyline.setStyle({
-            weight: isSelected ? 7 : 4,
-            opacity: isSelected ? 1 : 0.35,
-            color,
-            dashArray: isSelected ? null : '8 6',
-        });
-        if (isSelected) polyline.bringToFront();
-    });
+    syncRoutesLayer();
 
     document.querySelectorAll('.route-card').forEach(card => {
         card.classList.toggle('selected', parseInt(card.dataset.routeId, 10) === routeId);
@@ -544,10 +636,10 @@ function createRouteCard(route, recommendations) {
 function displayMap(data) {
     try {
         drawAllRoutesOnMap(data);
-        setTimeout(() => map && map.invalidateSize(), 250);
+        setTimeout(() => map && map.resize(), 250);
     } catch (err) {
         console.warn('Map route display:', err.message);
-        if (map) map.fitBounds(INDIA_BOUNDS, { padding: [20, 20] });
+        if (mapCtrl) mapCtrl.fitBoundsLatLng(INDIA_BOUNDS, { padding: 20 });
     }
 }
 

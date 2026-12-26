@@ -1,10 +1,10 @@
 /**
- * Live Flight Tracking — FlightRadar24-style world map via OpenSky Network
+ * Live Flight Tracking — 3D MapLibre world map via OpenSky Network
  */
 (function () {
     const REFRESH_MS = 15000;
     const REGIONS = {
-        india: { center: [22.5, 79], zoom: 5, lamin: 6, lomin: 68, lamax: 37, lomax: 98 },
+        india: { center: [22.5, 79], zoom: 4.5, lamin: 6, lomin: 68, lamax: 37, lomax: 98 },
         asia: { center: [25, 90], zoom: 3, lamin: -10, lomin: 60, lamax: 55, lomax: 150 },
         europe: { center: [50, 10], zoom: 4, lamin: 35, lomin: -15, lamax: 72, lomax: 40 },
         usa: { center: [39, -98], zoom: 4, lamin: 24, lomin: -126, lamax: 50, lomax: -66 },
@@ -17,10 +17,11 @@
         '</svg>';
 
     let map;
-    let markersLayer;
+    let mapCtrl = null;
+    let flightMarkers = [];
     let flightsByIcao = new Map();
     let selectedIcao = null;
-    let routeLine = null;
+    let currentRoutePoints = null;
     let refreshTimer = null;
     let currentRegion = 'india';
     let loading = false;
@@ -69,34 +70,55 @@
         return 'Level';
     }
 
-    function planeIcon(heading, selected) {
+    function createPlaneElement(heading, selected) {
         const rot = heading || 0;
         const cls = selected ? 'plane-icon selected' : 'plane-icon';
-        return L.divIcon({
-            className: '',
-            html: `<div class="${cls}" style="transform:rotate(${rot}deg)">${PLANE_SVG}</div>`,
-            iconSize: [28, 28],
-            iconAnchor: [14, 14],
+        const wrap = document.createElement('div');
+        wrap.innerHTML = `<div class="${cls}" style="transform:rotate(${rot}deg);cursor:pointer;">${PLANE_SVG}</div>`;
+        return wrap;
+    }
+
+    function syncFlightRouteLine() {
+        if (!map || !mapCtrl?.isLoaded()) return;
+        const data = currentRoutePoints
+            ? mapCtrl.toGeoJsonLine(currentRoutePoints)
+            : { type: 'FeatureCollection', features: [] };
+
+        if (map.getSource('flight-route')) {
+            map.getSource('flight-route').setData(data);
+            return;
+        }
+        map.addSource('flight-route', { type: 'geojson', data });
+        map.addLayer({
+            id: 'flight-route-line',
+            type: 'line',
+            source: 'flight-route',
+            layout: { 'line-join': 'round', 'line-cap': 'round' },
+            paint: {
+                'line-color': '#ff6a00',
+                'line-width': 2.5,
+                'line-opacity': 0.85,
+                'line-dasharray': [2, 2],
+            },
         });
     }
 
     function initMap() {
         const r = REGIONS.india;
-        map = L.map('liveMap', {
-            zoomControl: true,
-            worldCopyJump: true,
+        mapCtrl = NaviMap3D.create({
+            container: 'liveMap',
+            center: [r.center[1], r.center[0]],
+            zoom: r.zoom,
             minZoom: 2,
-            maxZoom: 12,
-        }).setView(r.center, r.zoom);
-
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-            attribution: '&copy; OpenStreetMap &copy; CARTO · Aircraft: OpenSky Network',
-            subdomains: 'abcd',
-            maxZoom: 19,
-        }).addTo(map);
-
-        markersLayer = L.layerGroup().addTo(map);
-        L.control.zoom({ position: 'topright' });
+            maxZoom: 18,
+            initialBasemap: 'google',
+            initial3D: true,
+            defaultPitch: 25,
+            defaultBearing: 0,
+            onStyleReady: syncFlightRouteLine,
+        });
+        map = mapCtrl.map;
+        window.addEventListener('resize', () => map && map.resize());
     }
 
     function bboxForRegion(key) {
@@ -106,7 +128,6 @@
             let lomin = b.getWest();
             let lamax = b.getNorth();
             let lomax = b.getEast();
-            // Clamp / shrink oversized boxes for OpenSky
             if (lamax - lamin > 85) {
                 const mid = (lamax + lamin) / 2;
                 lamin = mid - 42;
@@ -128,24 +149,29 @@
         return { lamin: r.lamin, lomin: r.lomin, lamax: r.lamax, lomax: r.lomax };
     }
 
+    function clearMarkers() {
+        flightMarkers.forEach((m) => m.remove());
+        flightMarkers = [];
+    }
+
     function renderMarkers(flights) {
-        markersLayer.clearLayers();
+        clearMarkers();
+        if (!map) return;
         flights.forEach((f) => {
+            if (f.lat == null || f.lon == null) return;
             const selected = f.icao24 === selectedIcao;
-            const marker = L.marker([f.lat, f.lon], {
-                icon: planeIcon(f.heading, selected),
-                title: f.callsign || f.icao24,
+            const el = createPlaneElement(f.heading, selected);
+            el.addEventListener('click', (e) => {
+                e.stopPropagation();
+                selectFlight(f.icao24);
             });
+            const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+                .setLngLat([f.lon, f.lat])
+                .addTo(map);
             if (f.callsign) {
-                marker.bindTooltip(f.callsign, {
-                    permanent: false,
-                    direction: 'top',
-                    offset: [0, -12],
-                    className: 'flight-tip',
-                });
+                mapCtrl.bindHoverTip(marker, f.callsign);
             }
-            marker.on('click', () => selectFlight(f.icao24));
-            marker.addTo(markersLayer);
+            flightMarkers.push(marker);
             f._marker = marker;
         });
     }
@@ -206,11 +232,7 @@
         const f = flightsByIcao.get(icao24);
         if (!f) return;
 
-        // Clear existing route line if any
-        if (routeLine) {
-            map.removeLayer(routeLine);
-            routeLine = null;
-        }
+        currentRoutePoints = null;
 
         $('detailCallsign').textContent = f.callsign || f.icao24.toUpperCase();
         $('detailCountry').textContent = f.airline || f.originCountry || '—';
@@ -230,7 +252,6 @@
             extraRows.push(`<div class="detail-row"><span class="label">Aircraft</span><span class="value">${f.aircraftType}</span></div>`);
         }
 
-        // Add Source and Destination rows if available
         const srcVal = f.sourceName && f.sourceName !== '—'
             ? `<strong style="color:#ff6a00">${f.source}</strong><br><small style="color:#888;font-size:11px">${f.sourceName}</small>`
             : (f.source || '—');
@@ -261,24 +282,17 @@
 
         $('detailPanel').classList.add('open');
         renderMarkers([...flightsByIcao.values()]);
-        map.panTo([f.lat, f.lon], { animate: true });
+        map.easeTo({ center: [f.lon, f.lat], duration: 500 });
 
-        // If coordinates for source and destination are available, draw a dotted route line
         if (f.sourceCoords && f.destCoords) {
-            const points = [
+            currentRoutePoints = [
                 [f.sourceCoords.lat, f.sourceCoords.lng],
                 [f.lat, f.lon],
-                [f.destCoords.lat, f.destCoords.lng]
+                [f.destCoords.lat, f.destCoords.lng],
             ];
-            routeLine = L.polyline(points, {
-                color: '#ff6a00',
-                weight: 2,
-                dashArray: '5, 8',
-                opacity: 0.8
-            }).addTo(map);
         }
+        syncFlightRouteLine();
 
-        // Enrich call
         if (enrich && f.callsign) {
             API.trackFlight(f.callsign)
                 .then((live) => {
@@ -293,23 +307,21 @@
                         arrTime: live.arrTime,
                         airlineName: live.airline,
                         sourceCoords: live.sourceCoords,
-                        destCoords: live.destCoords
+                        destCoords: live.destCoords,
                     };
                     flightsByIcao.set(icao24, updatedFlight);
                     selectFlight(icao24, false);
                 })
                 .catch((err) => {
-                    console.warn("Flight enrichment failed", err);
+                    console.warn('Flight enrichment failed', err);
                 });
         }
     }
 
     function closeDetail() {
         selectedIcao = null;
-        if (routeLine) {
-            map.removeLayer(routeLine);
-            routeLine = null;
-        }
+        currentRoutePoints = null;
+        syncFlightRouteLine();
         $('detailPanel').classList.remove('open');
         renderMarkers([...flightsByIcao.values()]);
     }
@@ -364,7 +376,8 @@
             btn.classList.toggle('active', btn.dataset.region === key);
         });
         if (key !== 'viewport' && REGIONS[key]) {
-            map.setView(REGIONS[key].center, REGIONS[key].zoom);
+            const r = REGIONS[key];
+            map.flyTo({ center: [r.center[1], r.center[0]], zoom: r.zoom, essential: true });
         }
         loadFlights();
     }
@@ -379,7 +392,7 @@
         });
         if (match) {
             selectFlight(match.icao24);
-            map.setView([match.lat, match.lon], Math.max(map.getZoom(), 7));
+            map.flyTo({ center: [match.lon, match.lat], zoom: Math.max(map.getZoom(), 7), essential: true });
         } else {
             showToast(`No flight matching “${q}” in this region`);
         }
@@ -398,6 +411,28 @@
         const searchBtn = $('flightSearchBtn');
         if (searchBtn) {
             searchBtn.addEventListener('click', () => searchFlights(search.value));
+        }
+
+        document.querySelectorAll('.np-map-btn[data-basemap]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const style = btn.dataset.basemap;
+                mapCtrl?.setBasemap(style);
+                document.querySelectorAll('.np-map-btn[data-basemap]').forEach((b) => {
+                    b.classList.toggle('active', b.dataset.basemap === style);
+                });
+            });
+        });
+
+        const btn3D = $('flight3DToggle');
+        if (btn3D) {
+            btn3D.addEventListener('click', () => {
+                if (!mapCtrl) return;
+                const enabled = mapCtrl.toggle3D();
+                btn3D.classList.toggle('active', enabled);
+                btn3D.innerHTML = enabled
+                    ? '<i class="fa-solid fa-cube"></i> 3D'
+                    : '<i class="fa-solid fa-square"></i> 2D';
+            });
         }
     }
 

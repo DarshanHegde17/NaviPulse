@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bengaluru Smart Map (EV & Fuel) - NaviPulse</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', Arial, sans-serif; }
+        body { background: #050505; color: #fff; }
+        .theme-light body { background: #f4f6fb; color: #111827; }
+        .theme-light .sidebar { background: #ffffff; border-right-color: #d1d5db; }
+        .theme-light .tagline { color: #4b5563; }
+        .theme-light .menu a { color: #111827; }
+        .theme-light .logo span:first-child { color: #111827; }
+        .theme-light .card, .theme-light .selected-bar {
+            background: #ffffff !important; border-color: #d1d5db !important; color: #111827 !important;
+        }
+        .theme-light .ben-btn, .theme-light .brand-btn, .theme-light .area-chip {
+            background: #f9fafb !important; border-color: #d1d5db !important; color: #111827 !important;
+        }
+        .theme-light .ben-btn.active, .theme-light .area-chip.active {
+            background: #ff6a00 !important; border-color: #ff6a00 !important; color: #fff !important;
+        }
+        .theme-light .search-input {
+            background: #f9fafb !important; border-color: #d1d5db !important; color: #111827 !important;
+        }
+
+        .dashboard { display: flex; min-height: 100vh; }
+        .sidebar { width: 260px; flex-shrink: 0; background: #080808; border-right: 1px solid #222; padding: 25px 15px; }
+        .logo { font-size: 36px; font-weight: bold; margin-bottom: 5px; }
+        .logo span:first-child { color: white; }
+        .logo span:last-child { color: #ff6a00; }
+        .tagline { color: #ccc; font-size: 14px; margin-bottom: 30px; }
+        .menu a {
+            display: flex; align-items: center; gap: 15px; padding: 14px 15px; margin: 6px 0;
+            color: white; text-decoration: none; border-radius: 12px; transition: 0.25s; font-size: 14px;
+        }
+        .menu a:hover, .menu .active { background: #ff6a00; color: #fff; }
+        .main { flex: 1; padding: 24px; min-width: 0; }
+        .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .icons i { margin-left: 20px; font-size: 20px; cursor: pointer; }
+        .welcome h1 { font-size: 28px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .welcome p { color: #aaa; margin-top: 4px; font-size: 14px; }
+        .badge-pill {
+            font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+            background: rgba(245, 158, 11, 0.14); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4);
+        }
+
+        .stats-row {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 12px; margin-top: 16px;
+        }
+        .stat-box {
+            background: #0c0c0c; border: 1px solid #262626; border-radius: 14px; padding: 14px 16px;
+        }
+        .theme-light .stat-box { background: #fff; border-color: #d1d5db; }
+        .stat-box span { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.04em; }
+        .stat-box strong { display: block; font-size: 22px; color: #ff6a00; margin-top: 2px; }
+
+        .card {
+            background: #0c0c0c; border: 1px solid #2a2a2a; border-radius: 18px;
+            padding: 18px; box-shadow: 0 0 20px rgba(255, 106, 0, 0.08); margin-top: 18px;
+        }
+        .toolbar-row {
+            display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+            justify-content: space-between; margin-bottom: 12px;
+        }
+        .btn-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .ben-btn, .brand-btn, .area-chip {
+            border: 1px solid #333; background: #141414; color: #d1d5db;
+            padding: 8px 12px; border-radius: 10px; cursor: pointer;
+            font-size: 12px; font-weight: 600; transition: 0.2s;
+            display: inline-flex; align-items: center; gap: 6px;
+        }
+        .ben-btn:hover, .brand-btn:hover, .area-chip:hover { border-color: #ff6a00; color: #fff; }
+        .ben-btn.active, .area-chip.active { background: #ff6a00; border-color: #ff6a00; color: #fff; }
+        .ben-btn.gps-active {
+            background: rgba(14, 165, 233, 0.18); border-color: #38bdf8; color: #38bdf8;
+        }
+        .brand-btn.active {
+            background: rgba(245, 158, 11, 0.2); border-color: #f59e0b; color: #fbbf24;
+        }
+
+        .search-filter-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; align-items: center; }
+        .search-input {
+            flex: 1; min-width: 220px; border: 1px solid #333; background: #141414; color: #fff;
+            border-radius: 10px; padding: 10px 14px; font-size: 13px; outline: none;
+        }
+        .search-input:focus { border-color: #ff6a00; }
+        .brand-bar {
+            display: none; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;
+            padding: 10px 12px; border-radius: 12px; background: #111; border: 1px solid #262626;
+            align-items: center;
+        }
+        .theme-light .brand-bar { background: #f9fafb; border-color: #e5e7eb; }
+        .brand-bar.visible { display: flex; }
+
+        .map-stage { position: relative; height: 580px; border-radius: 14px; overflow: hidden; border: 1px solid #2a2a2a; }
+        #bengaluruSmartMap { position: absolute; inset: 0; }
+
+        .selected-bar {
+            position: absolute; top: 14px; left: 14px; z-index: 10; max-width: 380px;
+            background: rgba(15, 18, 28, 0.95); border: 1px solid rgba(245, 158, 11, 0.5);
+            border-radius: 14px; padding: 12px 14px; backdrop-filter: blur(10px);
+            display: none; gap: 12px; align-items: center; justify-content: space-between;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+        }
+        .selected-bar.open { display: flex; }
+        .selected-bar h4 { font-size: 13px; font-weight: 700; margin-bottom: 2px; }
+        .selected-bar .meta { font-size: 11px; color: #9ca3af; }
+        .selected-bar .actions { display: flex; gap: 6px; flex-shrink: 0; }
+        .route-cta {
+            border: none; border-radius: 8px; padding: 8px 11px; cursor: pointer;
+            background: linear-gradient(135deg, #dc2626, #ff6a00); color: #fff;
+            font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; gap: 5px;
+        }
+
+        .map-legend {
+            position: absolute; bottom: 14px; left: 14px; z-index: 10;
+            background: rgba(10, 12, 18, 0.88); border: 1px solid #333; border-radius: 12px;
+            padding: 10px 14px; font-size: 11px; display: flex; flex-wrap: wrap; gap: 12px;
+            backdrop-filter: blur(8px);
+        }
+        .legend-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+
+        @media (max-width: 1100px) {
+            .sidebar { display: none; }
+            .map-stage { height: 460px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="dashboard">
+        <aside class="sidebar">
+            <div class="logo"><span>Navi</span><span>Pulse</span></div>
+            <p class="tagline">Smart Routes. Smarter Journeys.</p>
+            <div class="menu">
+                <a href="dashboard.html"><i class="fa-solid fa-border-all"></i> Dashboard</a>
+                <a href="bengaluru-map.html" class="active"><i class="fa-solid fa-charging-station"></i> Bengaluru EV &amp; Fuel</a>
+                <a href="traffic.html"><i class="fa-solid fa-globe"></i> Traffic Explorer</a>
+                <a href="command-center.html"><i class="fa-solid fa-tower-broadcast"></i> Command Center</a>
+                <a href="live-tracking.html"><i class="fa-solid fa-plane"></i> Live Tracking</a>
+                <a href="train-tracking.html"><i class="fa-solid fa-train"></i> Train Tracking</a>
+                <a href="history.html"><i class="fa-solid fa-clock-rotate-left"></i> Route History</a>
+                <a href="profile.html"><i class="fa-solid fa-user"></i> Profile</a>
+                <a href="services.html"><i class="fa-solid fa-briefcase"></i> My Services</a>
+                <a href="#" onclick="logout()"><i class="fa-solid fa-right-from-bracket"></i> Logout</a>
+            </div>
+        </aside>
+
+        <main class="main">
+            <div class="topbar">
+                <i class="fa-solid fa-bars"></i>
+                <div class="icons">
+                    <i class="fa-solid fa-moon"></i>
+                    <i class="fa-solid fa-bell"></i>
+                    <a href="profile.html" style="color:inherit"><i class="fa-solid fa-user-circle"></i></a>
+                </div>
+            </div>
+
+            <div class="welcome">
+                <h1>
+                    Bengaluru Smart Map
+                    <span class="badge-pill"><i class="fa-solid fa-bolt"></i> Ben_Smart Integrated</span>
+                </h1>
+                <p>Explore EV charging stations &amp; petrol pumps across Bengaluru with live GPS distance &amp; one-click routing.</p>
+            </div>
+
+            <div class="stats-row">
+                <div class="stat-box"><span>EV Charging Stations</span><strong id="statEvCount">—</strong></div>
+                <div class="stat-box"><span>Petrol Pumps</span><strong id="statPetrolCount">—</strong></div>
+                <div class="stat-box"><span>Visible on Map</span><strong id="statVisibleCount">—</strong></div>
+                <div class="stat-box"><span>Origin Reference</span><strong id="statOriginLabel" style="font-size:14px;color:#38bdf8;">Central Bengaluru</strong></div>
+            </div>
+
+            <section class="card">
+                <div class="toolbar-row">
+                    <div class="btn-group">
+                        <button type="button" class="ben-btn active" data-category="all">All</button>
+                        <button type="button" class="ben-btn" data-category="ev"><i class="fa-solid fa-bolt"></i> EV Stations</button>
+                        <button type="button" class="ben-btn" data-category="petrol"><i class="fa-solid fa-gas-pump"></i> Petrol Pumps</button>
+                    </div>
+
+                    <div class="btn-group">
+                        <button type="button" class="ben-btn" id="fitAllBtn"><i class="fa-solid fa-crosshairs"></i> Fit All</button>
+                        <button type="button" class="ben-btn" id="locateMeBtn"><i class="fa-solid fa-location-crosshairs"></i> Use My Location</button>
+                    </div>
+
+                    <div class="btn-group">
+                        <button type="button" class="ben-btn active" data-basemap="google"><i class="fa-solid fa-map"></i> Google Map</button>
+                        <button type="button" class="ben-btn" data-basemap="hybrid"><i class="fa-solid fa-layer-group"></i> Google Hybrid</button>
+                        <button type="button" class="ben-btn" data-basemap="streets"><i class="fa-solid fa-city"></i> 3D Map</button>
+                        <button type="button" class="ben-btn" data-basemap="satellite"><i class="fa-solid fa-satellite"></i> Satellite</button>
+                        <button type="button" class="ben-btn active" id="ben3DToggle"><i class="fa-solid fa-cube"></i> 3D</button>
+                    </div>
+                </div>
+
+                <div class="search-filter-row">
+                    <input type="text" id="stationSearch" class="search-input" placeholder="Search EV or Petrol station by name, area, or operator (e.g., Whitefield, Shell, Bescom)...">
+                    <div class="btn-group" id="areaJumpBar">
+                        <button type="button" class="area-chip active" data-lat="12.9716" data-lng="77.5946" data-zoom="12">Bengaluru</button>
+                        <button type="button" class="area-chip" data-lat="12.9784" data-lng="77.6408" data-zoom="14">Indiranagar</button>
+                        <button type="button" class="area-chip" data-lat="12.9698" data-lng="77.7499" data-zoom="13.5">Whitefield</button>
+                        <button type="button" class="area-chip" data-lat="12.8519" data-lng="77.6666" data-zoom="13.5">Electronic City</button>
+                        <button type="button" class="area-chip" data-lat="12.9352" data-lng="77.6245" data-zoom="14">Koramangala</button>
+                        <button type="button" class="area-chip" data-lat="13.0358" data-lng="77.5970" data-zoom="14">Hebbal</button>
+                    </div>
+                </div>
+
+                <div class="brand-bar" id="petrolBrandBar">
+                    <span style="font-size:11px;font-weight:700;color:#9ca3af;margin-right:4px;"><i class="fa-solid fa-filter"></i> Brand:</span>
+                </div>
+
+                <div class="map-stage">
+                    <div id="bengaluruSmartMap"></div>
+
+                    <div class="selected-bar" id="selectedStationBar">
+                        <div>
+                            <h4 id="selName">—</h4>
+                            <div class="meta" id="selMeta">—</div>
+                        </div>
+                        <div class="actions">
+                            <button type="button" class="route-cta" id="selNaviRouteBtn"><i class="fa-solid fa-route"></i> NaviPulse Route</button>
+                            <button type="button" class="ben-btn" id="selGoogleMapsBtn" title="Open in Google Maps"><i class="fa-solid fa-diamond-turn-right"></i></button>
+                        </div>
+                    </div>
+
+                    <div class="map-legend">
+                        <span><i class="legend-dot" style="background:#f59e0b;box-shadow:0 0 8px #f59e0b"></i>EV Stations</span>
+                        <span><i class="legend-dot" style="background:#ef4444;box-shadow:0 0 8px #ef4444"></i>Petrol Pumps</span>
+                        <span><i class="legend-dot" style="background:#0284c7;box-shadow:0 0 8px #38bdf8"></i>Your Location</span>
+                        <span><i class="legend-dot" style="background:#dc2626"></i>Bengaluru Ring</span>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
+    <script src="../js/config.js?v=20261226c"></script>
+    <script src="../js/map-3d.js?v=20261226c"></script>
+    <script src="../js/api.js?v=20261226c"></script>
+    <script src="../js/route-links.js?v=20261226c"></script>
+    <script src="../js/auth.js?v=20261226c"></script>
+    <script src="../js/theme.js?v=20261226c"></script>
+    <script src="../js/bengaluru-map.js?v=20261226c"></script>
+</body>
+</html>

@@ -10,6 +10,8 @@ function applyTheme(theme) {
         icon.classList.add(isLight ? 'fa-sun' : 'fa-moon');
         icon.title = isLight ? 'Switch to dark mode' : 'Switch to light mode';
     });
+
+    window.dispatchEvent(new CustomEvent('navipulse:themechange', { detail: { theme: isLight ? 'light' : 'dark' } }));
 }
 
 function toggleTheme() {

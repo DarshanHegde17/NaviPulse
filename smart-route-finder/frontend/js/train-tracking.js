@@ -1,12 +1,12 @@
 /**
- * Live Train Tracking — India map via NTES station boards + train number track
+ * Live Train Tracking — 3D MapLibre India map via NTES station boards + train number track
  */
 (function () {
     const REFRESH_MS = 60000;
     const REGIONS = {
         india: {
             center: [22.5, 79],
-            zoom: 5,
+            zoom: 4.5,
             hubs: 'NDLS,CSTM,HWH,MAS,SBC,SC,ADI,PUNE',
         },
         north: {
@@ -34,12 +34,12 @@
     const TRAIN_SVG = '<i class="fa-solid fa-train"></i>';
 
     let map;
-    let markersLayer;
+    let mapCtrl = null;
     let markerByNo = new Map();
     let displayPos = new Map();
     let trainsByNo = new Map();
     let selectedNo = null;
-    let routeLine = null;
+    let currentRoutePoints = null;
     let refreshTimer = null;
     let animFrame = null;
     let currentRegion = 'india';
@@ -68,14 +68,16 @@
         if (state === 'err') dot.classList.add('err');
     }
 
-    function trainIcon(selected) {
+    function createTrainElement(selected) {
+        const wrap = document.createElement('div');
         const cls = selected ? 'train-icon selected' : 'train-icon';
-        return L.divIcon({
-            className: '',
-            html: `<div class="${cls}">${TRAIN_SVG}</div>`,
-            iconSize: [30, 30],
-            iconAnchor: [15, 15],
-        });
+        wrap.innerHTML = `<div class="${cls}" style="cursor:pointer;">${TRAIN_SVG}</div>`;
+        return wrap;
+    }
+
+    function setMarkerSelected(marker, selected) {
+        const inner = marker.getElement()?.querySelector('.train-icon');
+        if (inner) inner.classList.toggle('selected', Boolean(selected));
     }
 
     function stationRouteLabel(t) {
@@ -163,36 +165,58 @@
         });
     }
 
+    function syncTrainRouteLine() {
+        if (!map || !mapCtrl?.isLoaded()) return;
+        const data = currentRoutePoints
+            ? mapCtrl.toGeoJsonLine(currentRoutePoints)
+            : { type: 'FeatureCollection', features: [] };
+
+        if (map.getSource('train-route')) {
+            map.getSource('train-route').setData(data);
+            return;
+        }
+        map.addSource('train-route', { type: 'geojson', data });
+        map.addLayer({
+            id: 'train-route-line',
+            type: 'line',
+            source: 'train-route',
+            layout: { 'line-join': 'round', 'line-cap': 'round' },
+            paint: {
+                'line-color': '#00b4d8',
+                'line-width': 3,
+                'line-opacity': 0.85,
+                'line-dasharray': [2, 2],
+            },
+        });
+    }
+
     function initMap() {
         const r = REGIONS.india;
-        map = L.map('trainMap', {
-            zoomControl: true,
-            worldCopyJump: false,
-            minZoom: 4,
-            maxZoom: 12,
-        }).setView(r.center, r.zoom);
-
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-            attribution: '&copy; OpenStreetMap &copy; CARTO · Live status: NTES / Indian Railways',
-            subdomains: 'abcd',
-            maxZoom: 19,
-        }).addTo(map);
-
-        markersLayer = L.layerGroup().addTo(map);
+        mapCtrl = NaviMap3D.create({
+            container: 'trainMap',
+            center: [r.center[1], r.center[0]],
+            zoom: r.zoom,
+            minZoom: 3,
+            maxZoom: 18,
+            initialBasemap: 'google',
+            initial3D: true,
+            defaultPitch: 28,
+            defaultBearing: 0,
+            onStyleReady: syncTrainRouteLine,
+        });
+        map = mapCtrl.map;
+        window.addEventListener('resize', () => map && map.resize());
     }
 
     function drawSegmentLine(t) {
-        if (routeLine) {
-            map.removeLayer(routeLine);
-            routeLine = null;
-        }
         const fromLat = t.lastLat ?? t.lat;
         const fromLng = t.lastLng ?? t.lng;
-        if (t.nextLat == null || t.nextLng == null) return;
-        routeLine = L.polyline(
-            [[fromLat, fromLng], [t.nextLat, t.nextLng]],
-            { color: '#00b4d8', weight: 3, opacity: 0.75, dashArray: '6, 8' }
-        ).addTo(map);
+        if (t.nextLat == null || t.nextLng == null) {
+            currentRoutePoints = null;
+        } else {
+            currentRoutePoints = [[fromLat, fromLng], [t.nextLat, t.nextLng]];
+        }
+        syncTrainRouteLine();
     }
 
     function ensureMarker(t) {
@@ -200,21 +224,18 @@
         let marker = markerByNo.get(key);
         const selected = key === selectedNo;
         if (!marker) {
-            marker = L.marker([t.lat, t.lng], {
-                icon: trainIcon(selected),
-                title: `${t.trainNo} ${t.name || ''}`.trim(),
+            const el = createTrainElement(selected);
+            el.addEventListener('click', (e) => {
+                e.stopPropagation();
+                selectTrain(t.trainNo);
             });
-            marker.bindTooltip(`${t.trainNo}`, {
-                permanent: false,
-                direction: 'top',
-                offset: [0, -12],
-                className: 'train-tip',
-            });
-            marker.on('click', () => selectTrain(t.trainNo));
-            marker.addTo(markersLayer);
+            marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+                .setLngLat([t.lng, t.lat])
+                .addTo(map);
+            mapCtrl.bindHoverTip(marker, `${t.trainNo}`);
             markerByNo.set(key, marker);
         } else {
-            marker.setIcon(trainIcon(selected));
+            setMarkerSelected(marker, selected);
         }
         syncDisplayTarget(key, t);
         return marker;
@@ -230,7 +251,7 @@
 
         markerByNo.forEach((marker, key) => {
             if (!active.has(key)) {
-                markersLayer.removeLayer(marker);
+                marker.remove();
                 markerByNo.delete(key);
                 displayPos.delete(key);
             }
@@ -251,13 +272,13 @@
                     nextLng: pos.nextLng,
                 };
                 const point = posAlongSegment(p, pos.progress);
-                marker.setLatLng([point.lat, point.lng]);
+                marker.setLngLat([point.lng, point.lat]);
                 return;
             }
 
             pos.lat += ((pos.targetLat ?? pos.lat) - pos.lat) * 0.08;
             pos.lng += ((pos.targetLng ?? pos.lng) - pos.lng) * 0.08;
-            marker.setLatLng([pos.lat, pos.lng]);
+            marker.setLngLat([pos.lng, pos.lat]);
         });
         animFrame = requestAnimationFrame(animateMarkers);
     }
@@ -267,10 +288,7 @@
         const t = trainsByNo.get(selectedNo);
         if (!t) return;
 
-        if (routeLine) {
-            map.removeLayer(routeLine);
-            routeLine = null;
-        }
+        currentRoutePoints = null;
 
         $('detailTrainNo').textContent = t.trainNo;
         $('detailTrainName').textContent = t.name || '—';
@@ -301,7 +319,7 @@
         $('detailPanel').classList.add('open');
         renderMarkers([...trainsByNo.values()]);
         drawSegmentLine(t);
-        map.panTo([t.lat, t.lng], { animate: true });
+        map.easeTo({ center: [t.lng, t.lat], duration: 500 });
 
         if (enrich && /^\d{4,5}$/.test(selectedNo)) {
             API.trackTrain(selectedNo)
@@ -316,10 +334,8 @@
 
     function closeDetail() {
         selectedNo = null;
-        if (routeLine) {
-            map.removeLayer(routeLine);
-            routeLine = null;
-        }
+        currentRoutePoints = null;
+        syncTrainRouteLine();
         $('detailPanel').classList.remove('open');
         renderMarkers([...trainsByNo.values()]);
     }
@@ -369,7 +385,7 @@
             btn.classList.toggle('active', btn.dataset.region === key);
         });
         const r = REGIONS[key] || REGIONS.india;
-        map.setView(r.center, r.zoom);
+        map.flyTo({ center: [r.center[1], r.center[0]], zoom: r.zoom, essential: true });
         loadTrains();
     }
 
@@ -385,7 +401,7 @@
             trainsByNo.set(String(live.trainNo), live);
             renderMarkers([...trainsByNo.values()]);
             selectTrain(String(live.trainNo), false);
-            map.setView([live.lat, live.lng], Math.max(map.getZoom(), 7));
+            map.flyTo({ center: [live.lng, live.lat], zoom: Math.max(map.getZoom(), 7), essential: true });
             setLiveStatus('ok', `Tracked · ${live.trainNo}`);
             updateStats([...trainsByNo.values()], REGIONS[currentRegion]?.hubs?.split(',') || [], Date.now() / 1000);
         } catch (err) {
@@ -406,6 +422,28 @@
             if (e.key === 'Enter') trackByNumber(search.value);
         });
         btn.addEventListener('click', () => trackByNumber(search.value));
+
+        document.querySelectorAll('.np-map-btn[data-basemap]').forEach((b) => {
+            b.addEventListener('click', () => {
+                const style = b.dataset.basemap;
+                mapCtrl?.setBasemap(style);
+                document.querySelectorAll('.np-map-btn[data-basemap]').forEach((other) => {
+                    other.classList.toggle('active', other.dataset.basemap === style);
+                });
+            });
+        });
+
+        const btn3D = $('train3DToggle');
+        if (btn3D) {
+            btn3D.addEventListener('click', () => {
+                if (!mapCtrl) return;
+                const enabled = mapCtrl.toggle3D();
+                btn3D.classList.toggle('active', enabled);
+                btn3D.innerHTML = enabled
+                    ? '<i class="fa-solid fa-cube"></i> 3D'
+                    : '<i class="fa-solid fa-square"></i> 2D';
+            });
+        }
     }
 
     document.addEventListener('DOMContentLoaded', () => {

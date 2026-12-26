@@ -18,8 +18,21 @@ class API {
         const config = { ...defaultOptions, ...options };
         
         try {
-            const response = await fetch(url, config);
-            const data = await response.json();
+            let response = await fetch(url, config);
+            let rawText = await response.text();
+            let data;
+            try {
+                data = rawText ? JSON.parse(rawText) : {};
+            } catch (_) {
+                if (url.includes('://localhost:5000/')) {
+                    const ipv4Url = url.replace('://localhost:5000/', '://127.0.0.1:5000/');
+                    response = await fetch(ipv4Url, config);
+                    rawText = await response.text();
+                    data = rawText ? JSON.parse(rawText) : {};
+                } else {
+                    throw new Error('Backend API did not return JSON. Ensure NaviPulse Flask backend is running on 127.0.0.1:5000.');
+                }
+            }
             
             if (!response.ok) {
                 throw new Error(data.error || 'Request failed');

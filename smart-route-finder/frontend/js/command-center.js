@@ -1,9 +1,9 @@
 /**
- * Live Command Center — flights + trains on one India map
+ * Live Command Center — flights + trains on one 3D India map
  */
 (function () {
     const REFRESH_MS = 30000;
-    const INDIA = { center: [22.5, 79], zoom: 5, lamin: 6, lomin: 68, lamax: 37, lomax: 98 };
+    const INDIA = { center: [22.5, 79], zoom: 4.5, lamin: 6, lomin: 68, lamax: 37, lomax: 98 };
     const TRAIN_HUBS = 'NDLS,CSTM,HWH,MAS,SBC,SC,ADI,PUNE';
     const PLANE_SVG =
         '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">' +
@@ -11,8 +11,9 @@
         '</svg>';
 
     let map;
-    let flightLayer;
-    let trainLayer;
+    let mapCtrl = null;
+    let flightMarkers = [];
+    let trainMarkers = [];
     let showFlights = true;
     let showTrains = true;
     let refreshTimer = null;
@@ -41,68 +42,85 @@
         if (state === 'err') dot.classList.add('err');
     }
 
-    function planeIcon(heading) {
-        return L.divIcon({
-            className: '',
-            html: `<div class="plane-icon" style="transform:rotate(${heading || 0}deg)">${PLANE_SVG}</div>`,
-            iconSize: [24, 24],
-            iconAnchor: [12, 12],
-        });
+    function createPlaneElement(heading) {
+        const wrap = document.createElement('div');
+        wrap.innerHTML = `<div class="plane-icon" style="transform:rotate(${heading || 0}deg);cursor:pointer;">${PLANE_SVG}</div>`;
+        return wrap;
     }
 
-    function trainIcon() {
-        return L.divIcon({
-            className: '',
-            html: '<div class="train-icon-cc"><i class="fa-solid fa-train"></i></div>',
-            iconSize: [24, 24],
-            iconAnchor: [12, 12],
-        });
+    function createTrainElement() {
+        const wrap = document.createElement('div');
+        wrap.innerHTML = '<div class="train-icon-cc" style="cursor:pointer;"><i class="fa-solid fa-train"></i></div>';
+        return wrap;
     }
 
     function initMap() {
-        map = L.map('commandMap', {
-            zoomControl: true,
-            minZoom: 4,
-            maxZoom: 12,
-        }).setView(INDIA.center, INDIA.zoom);
+        mapCtrl = NaviMap3D.create({
+            container: 'commandMap',
+            center: [INDIA.center[1], INDIA.center[0]],
+            zoom: INDIA.zoom,
+            minZoom: 3,
+            maxZoom: 18,
+            initialBasemap: 'google',
+            initial3D: true,
+            defaultPitch: 28,
+            defaultBearing: 0,
+        });
+        map = mapCtrl.map;
+        window.addEventListener('resize', () => map && map.resize());
+    }
 
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-            attribution: '&copy; OpenStreetMap &copy; CARTO',
-            subdomains: 'abcd',
-            maxZoom: 19,
-        }).addTo(map);
+    function clearFlights() {
+        flightMarkers.forEach((m) => m.remove());
+        flightMarkers = [];
+    }
 
-        flightLayer = L.layerGroup().addTo(map);
-        trainLayer = L.layerGroup().addTo(map);
+    function clearTrains() {
+        trainMarkers.forEach((m) => m.remove());
+        trainMarkers = [];
     }
 
     function renderFlights(flights) {
-        flightLayer.clearLayers();
-        if (!showFlights) return;
+        clearFlights();
+        if (!showFlights || !map) return;
         flights.forEach((f) => {
             if (f.lat == null || f.lon == null) return;
-            L.marker([f.lat, f.lon], { icon: planeIcon(f.heading) })
-                .bindTooltip(f.callsign || f.icao24, { className: 'flight-tip', direction: 'top' })
-                .addTo(flightLayer);
+            const marker = new maplibregl.Marker({
+                element: createPlaneElement(f.heading),
+                anchor: 'center',
+            })
+                .setLngLat([f.lon, f.lat])
+                .addTo(map);
+            mapCtrl.bindHoverTip(marker, f.callsign || f.icao24);
+            flightMarkers.push(marker);
         });
     }
 
     function renderTrains(trains) {
-        trainLayer.clearLayers();
-        if (!showTrains) return;
+        clearTrains();
+        if (!showTrains || !map) return;
         trains.forEach((t) => {
             if (t.lat == null || t.lng == null) return;
-            L.marker([t.lat, t.lng], { icon: trainIcon() })
-                .bindTooltip(String(t.trainNo), { className: 'train-tip', direction: 'top' })
-                .addTo(trainLayer);
+            const marker = new maplibregl.Marker({
+                element: createTrainElement(),
+                anchor: 'center',
+            })
+                .setLngLat([t.lng, t.lat])
+                .addTo(map);
+            mapCtrl.bindHoverTip(marker, String(t.trainNo));
+            trainMarkers.push(marker);
         });
     }
 
     function applyLayers() {
-        if (showFlights && !map.hasLayer(flightLayer)) flightLayer.addTo(map);
-        if (!showFlights && map.hasLayer(flightLayer)) map.removeLayer(flightLayer);
-        if (showTrains && !map.hasLayer(trainLayer)) trainLayer.addTo(map);
-        if (!showTrains && map.hasLayer(trainLayer)) map.removeLayer(trainLayer);
+        flightMarkers.forEach((m) => {
+            const el = m.getElement();
+            if (el) el.style.display = showFlights ? '' : 'none';
+        });
+        trainMarkers.forEach((m) => {
+            const el = m.getElement();
+            if (el) el.style.display = showTrains ? '' : 'none';
+        });
     }
 
     async function refreshAll() {
@@ -144,7 +162,7 @@
     }
 
     function bindUI() {
-        document.querySelectorAll('.layer-btn').forEach((btn) => {
+        document.querySelectorAll('.layer-btn[data-layer]').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const layer = btn.dataset.layer;
                 if (layer === 'flights') {
@@ -158,6 +176,28 @@
                 applyLayers();
             });
         });
+
+        document.querySelectorAll('.layer-btn[data-basemap]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const style = btn.dataset.basemap;
+                mapCtrl?.setBasemap(style);
+                document.querySelectorAll('.layer-btn[data-basemap]').forEach((b) => {
+                    b.classList.toggle('active', b.dataset.basemap === style);
+                });
+            });
+        });
+
+        const btn3D = $('cc3DToggle');
+        if (btn3D) {
+            btn3D.addEventListener('click', () => {
+                if (!mapCtrl) return;
+                const enabled = mapCtrl.toggle3D();
+                btn3D.classList.toggle('active', enabled);
+                btn3D.innerHTML = enabled
+                    ? '<i class="fa-solid fa-cube"></i> 3D'
+                    : '<i class="fa-solid fa-square"></i> 2D';
+            });
+        }
     }
 
     document.addEventListener('DOMContentLoaded', () => {

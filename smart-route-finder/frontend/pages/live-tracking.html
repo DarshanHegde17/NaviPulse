@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', Arial, sans-serif; }
         html, body { height: 100%; overflow: hidden; background: #020205; color: #fff; }
@@ -37,9 +37,14 @@
         #liveMap { position: absolute; inset: 0; background: #0a0e14; }
 
         .top-chrome {
-            position: absolute; top: 14px; left: 14px; right: 14px;
-            z-index: 1000; display: flex; gap: 10px; align-items: stretch;
+            position: absolute; top: 14px; left: 14px; right: 58px;
+            z-index: 1000; display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap;
             pointer-events: none;
+        }
+        .map-mode-group {
+            display: flex; gap: 6px; align-items: center;
+            background: rgba(12, 12, 12, 0.92); border: 1px solid #333;
+            border-radius: 12px; padding: 6px 8px; backdrop-filter: blur(10px);
         }
         .top-chrome > * { pointer-events: auto; }
 
@@ -149,18 +154,12 @@
 
         .plane-icon {
             width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
-            filter: drop-shadow(0 1px 3px rgba(0,0,0,0.7));
+            filter: drop-shadow(0 1px 4px rgba(0,0,0,0.85));
             transition: filter 0.15s;
         }
-        .plane-icon.selected { filter: drop-shadow(0 0 6px #ff6a00) drop-shadow(0 1px 3px rgba(0,0,0,0.7)); }
-        .plane-icon svg { width: 22px; height: 22px; fill: #ffb347; }
-        .plane-icon.selected svg { fill: #ff6a00; }
-        .leaflet-tooltip.flight-tip {
-            background: rgba(12, 12, 12, 0.92) !important; border: 1px solid #444 !important;
-            color: #fff !important; font-size: 11px !important; font-weight: 600;
-            padding: 3px 8px !important; border-radius: 6px !important; box-shadow: none !important;
-        }
-        .leaflet-tooltip.flight-tip::before { border: none !important; }
+        .plane-icon.selected { filter: drop-shadow(0 0 8px #ff6a00) drop-shadow(0 1px 4px rgba(0,0,0,0.9)); }
+        .plane-icon svg { width: 22px; height: 22px; fill: #ff6a00; stroke: #ffffff; stroke-width: 1.2px; }
+        .plane-icon.selected svg { fill: #ff2b1f; stroke: #ffffff; }
 
         .map-toast {
             position: absolute; top: 70px; left: 50%; transform: translateX(-50%);
@@ -190,6 +189,7 @@
             <p class="tagline">Live sky. Real flights.</p>
             <div class="menu">
                 <a href="dashboard.html"><i class="fa-solid fa-border-all"></i> Dashboard</a>
+                <a href="bengaluru-map.html"><i class="fa-solid fa-charging-station"></i> Bengaluru EV &amp; Fuel</a>
                 <a href="traffic.html"><i class="fa-solid fa-globe"></i> Traffic Explorer</a>
                 <a href="live-tracking.html" class="active"><i class="fa-solid fa-plane"></i> Live Tracking</a>
                 <a href="train-tracking.html"><i class="fa-solid fa-train"></i> Train Tracking</a>
@@ -213,6 +213,13 @@
                 <div class="live-badge" id="liveBadge">
                     <span class="pulse-dot" id="liveDot"></span>
                     <span id="liveLabel">Connecting…</span>
+                </div>
+                <div class="map-mode-group">
+                    <button type="button" class="np-map-btn active" data-basemap="google"><i class="fa-solid fa-map-location-dot"></i> Google Map</button>
+                    <button type="button" class="np-map-btn" data-basemap="satellite"><i class="fa-solid fa-satellite"></i> Satellite</button>
+                    <button type="button" class="np-map-btn" data-basemap="hybrid"><i class="fa-solid fa-layer-group"></i> Google Hybrid</button>
+                    <button type="button" class="np-map-btn" data-basemap="streets"><i class="fa-solid fa-map"></i> 3D Map</button>
+                    <button type="button" class="np-map-btn active" id="flight3DToggle"><i class="fa-solid fa-cube"></i> 3D</button>
                 </div>
             </div>
 
@@ -246,12 +253,13 @@
         </div>
     </div>
 
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-    <script src="../js/config.js"></script>
-    <script src="../js/api.js"></script>
-    <script src="../js/route-links.js"></script>
-    <script src="../js/auth.js"></script>
-    <script src="../js/theme.js"></script>
-    <script src="../js/live-tracking.js"></script>
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
+    <script src="../js/config.js?v=20261226c"></script>
+    <script src="../js/map-3d.js?v=20261226c"></script>
+    <script src="../js/api.js?v=20261226c"></script>
+    <script src="../js/route-links.js?v=20261226c"></script>
+    <script src="../js/auth.js?v=20261226c"></script>
+    <script src="../js/theme.js?v=20261226c"></script>
+    <script src="../js/live-tracking.js?v=20261226c"></script>
 </body>
 </html>

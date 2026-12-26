@@ -1,6 +1,6 @@
 // API Configuration
 const API_CONFIG = {
-    BASE_URL: 'http://localhost:5000/api',
+    BASE_URL: 'http://127.0.0.1:5000/api',
     GOOGLE_MAPS_API_KEY: 'YOUR_GOOGLE_MAPS_API_KEY', // Replace with your actual API key
     TOMTOM_TRAFFIC_API_KEY: 'osKebqnsXwEsOUAZgyy7nBixA6swZo7Y', // Add key for live traffic layer
     ENDPOINTS: {

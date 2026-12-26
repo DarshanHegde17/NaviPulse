@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', Arial, sans-serif; }
         html, body { height: 100%; overflow: hidden; background: #020205; color: #fff; }
@@ -31,10 +31,19 @@
         .stage { flex: 1; position: relative; min-width: 0; }
         #trainMap { position: absolute; inset: 0; background: #0a0e14; }
         .top-chrome {
-            position: absolute; top: 14px; left: 14px; right: 14px;
-            z-index: 1000; display: flex; gap: 10px; align-items: stretch;
+            position: absolute; top: 14px; left: 14px; right: 58px;
+            z-index: 1000; display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap;
             pointer-events: none;
         }
+        .map-mode-group {
+            display: flex; gap: 6px; align-items: center;
+            background: rgba(12, 12, 12, 0.92); border: 1px solid #333;
+            border-radius: 12px; padding: 6px 8px; backdrop-filter: blur(10px);
+        }
+        .theme-light .sidebar { background: #fff; border-right-color: #d1d5db; }
+        .theme-light .menu a { color: #111827; }
+        .theme-light .tagline { color: #6b7280; }
+        .theme-light .logo span:first-child { color: #111; }
         .top-chrome > * { pointer-events: auto; }
         .search-box {
             flex: 1; max-width: 380px;
@@ -141,12 +150,6 @@
             box-shadow: 0 2px 8px rgba(0,0,0,0.5); font-size: 12px;
         }
         .train-icon.selected { background: #00b4d8; box-shadow: 0 0 0 3px rgba(0,180,216,0.45); }
-        .leaflet-tooltip.train-tip {
-            background: rgba(12, 12, 12, 0.92) !important; border: 1px solid #444 !important;
-            color: #fff !important; font-size: 11px !important; font-weight: 600;
-            padding: 3px 8px !important; border-radius: 6px !important; box-shadow: none !important;
-        }
-        .leaflet-tooltip.train-tip::before { border: none !important; }
         .map-toast {
             position: absolute; top: 70px; left: 50%; transform: translateX(-50%);
             z-index: 1100; background: rgba(20, 12, 0, 0.95); border: 1px solid #ff6a00;
@@ -173,6 +176,7 @@
             <p class="tagline">Live rails. Real trains.</p>
             <div class="menu">
                 <a href="dashboard.html"><i class="fa-solid fa-border-all"></i> Dashboard</a>
+                <a href="bengaluru-map.html"><i class="fa-solid fa-charging-station"></i> Bengaluru EV &amp; Fuel</a>
                 <a href="traffic.html"><i class="fa-solid fa-globe"></i> Traffic Explorer</a>
                 <a href="live-tracking.html"><i class="fa-solid fa-plane"></i> Live Tracking</a>
                 <a href="train-tracking.html" class="active"><i class="fa-solid fa-train"></i> Train Tracking</a>
@@ -195,6 +199,13 @@
                 <div class="live-badge" id="liveBadge">
                     <span class="pulse-dot" id="liveDot"></span>
                     <span id="liveLabel">Connecting…</span>
+                </div>
+                <div class="map-mode-group">
+                    <button type="button" class="np-map-btn active" data-basemap="google"><i class="fa-solid fa-map-location-dot"></i> Google Map</button>
+                    <button type="button" class="np-map-btn" data-basemap="hybrid"><i class="fa-solid fa-layer-group"></i> Hybrid</button>
+                    <button type="button" class="np-map-btn" data-basemap="satellite"><i class="fa-solid fa-satellite"></i> Satellite</button>
+                    <button type="button" class="np-map-btn" data-basemap="streets"><i class="fa-solid fa-map"></i> 3D Map</button>
+                    <button type="button" class="np-map-btn active" id="train3DToggle"><i class="fa-solid fa-cube"></i> 3D</button>
                 </div>
             </div>
 
@@ -228,12 +239,13 @@
         </div>
     </div>
 
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-    <script src="../js/config.js"></script>
-    <script src="../js/api.js"></script>
-    <script src="../js/route-links.js"></script>
-    <script src="../js/auth.js"></script>
-    <script src="../js/theme.js"></script>
-    <script src="../js/train-tracking.js"></script>
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
+    <script src="../js/config.js?v=20261226c"></script>
+    <script src="../js/map-3d.js?v=20261226c"></script>
+    <script src="../js/api.js?v=20261226c"></script>
+    <script src="../js/route-links.js?v=20261226c"></script>
+    <script src="../js/auth.js?v=20261226c"></script>
+    <script src="../js/theme.js?v=20261226c"></script>
+    <script src="../js/train-tracking.js?v=20261226c"></script>
 </body>
 </html>

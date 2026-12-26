@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify
 import hashlib
 import hmac
+import math
 import re
 import secrets
 import time
@@ -194,6 +195,30 @@ def compare_routes():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+def _clamp_tomtom_bbox(bbox_str, max_area_km2=8500.0):
+    """Scale down bboxes exceeding TomTom's 10,000 km2 limit around their center."""
+    try:
+        min_lon, min_lat, max_lon, max_lat = [float(x.strip()) for x in bbox_str.split(',')]
+    except (ValueError, AttributeError):
+        return bbox_str
+
+    mid_lat = (min_lat + max_lat) / 2.0
+    km_per_deg_lat = 110.574
+    km_per_deg_lon = max(1.0, 111.320 * math.cos(math.radians(mid_lat)))
+    width_km = abs(max_lon - min_lon) * km_per_deg_lon
+    height_km = abs(max_lat - min_lat) * km_per_deg_lat
+    area_km2 = width_km * height_km
+
+    if area_km2 <= max_area_km2 or area_km2 <= 0:
+        return bbox_str
+
+    scale = math.sqrt(max_area_km2 / area_km2)
+    half_lon = ((max_lon - min_lon) * scale) / 2.0
+    half_lat = ((max_lat - min_lat) * scale) / 2.0
+    mid_lon = (min_lon + max_lon) / 2.0
+    return f"{mid_lon - half_lon:.5f},{mid_lat - half_lat:.5f},{mid_lon + half_lon:.5f},{mid_lat + half_lat:.5f}"
+
+
 @route_bp.route('/traffic/incidents', methods=['GET'])
 def get_live_traffic_incidents():
     """Proxy TomTom incidentDetails so the browser avoids CORS/timeouts."""
@@ -201,13 +226,20 @@ def get_live_traffic_incidents():
     if not bbox:
         return jsonify({'error': 'bbox query required (minLon,minLat,maxLon,maxLat)'}), 400
 
+    bbox = _clamp_tomtom_bbox(bbox)
+
     key = Config.TOMTOM_TRAFFIC_API_KEY
     if not key:
         return jsonify({'error': 'TOMTOM_TRAFFIC_API_KEY not set on server (.env)'}), 503
 
     url = 'https://api.tomtom.com/traffic/services/5/incidentDetails'
+    fields = '{incidents{type,geometry{type,coordinates},properties{iconCategory,magnitudeOfDelay,events{description,code},roadNumbers,length,from,to,delay}}}'
     try:
-        response = requests.get(url, params={'bbox': bbox, 'key': key}, timeout=12)
+        response = requests.get(
+            url,
+            params={'bbox': bbox, 'fields': fields, 'language': 'en-GB', 'key': key},
+            timeout=12,
+        )
         data = response.json()
         if not response.ok:
             msg = (
