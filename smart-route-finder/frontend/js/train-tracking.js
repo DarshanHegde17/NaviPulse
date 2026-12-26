@@ -10,7 +10,7 @@
         india: {
             center: [22.5, 79],
             zoom: 4.6,
-            hubs: 'NDLS,JAT,ASR,LKO,CNB,JP,GKP,ADI,BCT,CSTM,PUNE,ST,BPL,NGP,JBP,INDB,HWH,SDAH,PNBE,BBS,RNC,GHY,SC,BZA,VSKP,MAS,SBC,MYS,ERS,TVC',
+            hubs: 'NDLS,JAT,ASR,AGC,LKO,CNB,JP,GKP,ADI,RJT,BCT,CSTM,PUNE,ST,BPL,NGP,JBP,INDB,HWH,SDAH,KGP,PNBE,BBS,RNC,TATA,GHY,SC,WL,BZA,VSKP,MAS,SBC,MYS,ERS,TVC',
         },
         north: {
             center: [28.6, 77.2],
@@ -53,6 +53,7 @@
     let secondsRemaining = REFRESH_SECONDS;
     let animFrame = null;
     let currentRegion = 'india';
+    let currentLimit = 120;
     let loading = false;
     let trainSearchDebounce = null;
     let stationSearchDebounce = null;
@@ -574,7 +575,7 @@
 
         const hubs = REGIONS[currentRegion]?.hubs || REGIONS.india.hubs;
         try {
-            const data = await API.getLiveTrains(hubs, 50, true);
+            const data = await API.getLiveTrains(hubs, currentLimit, true);
             const trains = data.trains || [];
             trainsByNo = new Map(trains.map((t) => [String(t.trainNo), t]));
             stationBoardsByCode = new Map((data.stationBoards || []).map((sb) => [sb.code, sb]));
@@ -607,7 +608,7 @@
 
     function goRegion(key) {
         currentRegion = key;
-        document.querySelectorAll('.region-btn').forEach((btn) => {
+        document.querySelectorAll('.region-btn[data-region]').forEach((btn) => {
             btn.classList.toggle('active', btn.dataset.region === key);
         });
         const r = REGIONS[key] || REGIONS.india;
@@ -723,7 +724,16 @@
     function bindUI() {
         $('detailClose').addEventListener('click', closeDetail);
         $('regionBar').addEventListener('click', (e) => {
-            const btn = e.target.closest('.region-btn');
+            const limitBtn = e.target.closest('.train-limit-btn');
+            if (limitBtn) {
+                currentLimit = parseInt(limitBtn.dataset.limit || '120', 10) || 120;
+                document.querySelectorAll('.train-limit-btn').forEach((b) => {
+                    b.classList.toggle('active', b === limitBtn);
+                });
+                loadTrains();
+                return;
+            }
+            const btn = e.target.closest('.region-btn[data-region]');
             if (btn) goRegion(btn.dataset.region);
         });
 

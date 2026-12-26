@@ -1747,13 +1747,13 @@ def get_railway_station_trains():
 
 LIVE_TRAINS_CACHE_TTL = 55
 
-# Geographically spread 28-hub India grid covering North, South, East, West, Central & NE
+# Geographically spread 35-hub India grid covering North, South, East, West, Central & NE
 DEFAULT_TRAIN_HUBS = [
-    'NDLS', 'JAT', 'ASR', 'LKO', 'CNB', 'JP', 'GKP',
-    'ADI', 'BCT', 'CSTM', 'PUNE', 'ST',
+    'NDLS', 'JAT', 'ASR', 'AGC', 'LKO', 'CNB', 'JP', 'GKP',
+    'ADI', 'RJT', 'BCT', 'CSTM', 'PUNE', 'ST',
     'BPL', 'NGP', 'JBP', 'INDB',
-    'HWH', 'SDAH', 'PNBE', 'BBS', 'RNC', 'GHY',
-    'SC', 'BZA', 'VSKP', 'MAS', 'SBC', 'MYS', 'ERS', 'TVC',
+    'HWH', 'SDAH', 'KGP', 'PNBE', 'BBS', 'RNC', 'TATA', 'GHY',
+    'SC', 'WL', 'BZA', 'VSKP', 'MAS', 'SBC', 'MYS', 'ERS', 'TVC',
 ]
 
 
@@ -2185,11 +2185,11 @@ def _enrich_live_train_status(train_no):
     return payload
 
 
-def _live_trains_from_hubs(hub_codes, limit=50, enrich=True):
+def _live_trains_from_hubs(hub_codes, limit=120, enrich=True, enrich_limit=60):
     """
-    Aggregate live station boards across India in parallel, pick up to `limit` (50)
-    geographically spread unique trains round-robin, and enrich them with real
-    last->next station corridor tracking.
+    Aggregate live station boards across India in parallel, pick up to `limit` (120)
+    geographically spread unique trains round-robin, and enrich the top `enrich_limit`
+    corridor trains with real last->next station tracking.
     """
     trains_by_no = {}
     station_boards = []
@@ -2199,7 +2199,7 @@ def _live_trains_from_hubs(hub_codes, limit=50, enrich=True):
 
     cleaned = [c.strip().upper() for c in hub_codes if c and c.strip()]
     results_by_code = {}
-    with ThreadPoolExecutor(max_workers=min(12, max(1, len(cleaned)))) as pool:
+    with ThreadPoolExecutor(max_workers=min(14, max(1, len(cleaned)))) as pool:
         futures = {pool.submit(_fetch_single_hub_board, code): code for code in cleaned}
         for fut in as_completed(futures):
             code = futures[fut]
@@ -2280,9 +2280,10 @@ def _live_trains_from_hubs(hub_codes, limit=50, enrich=True):
         idx += 1
 
     enriched_count = 0
-    if enrich and picked_nos:
-        with ThreadPoolExecutor(max_workers=min(16, len(picked_nos))) as pool:
-            fut_map = {pool.submit(_enrich_live_train_status, tno): tno for tno in picked_nos}
+    to_enrich = picked_nos[:max(0, min(len(picked_nos), enrich_limit))]
+    if enrich and to_enrich:
+        with ThreadPoolExecutor(max_workers=min(20, len(to_enrich))) as pool:
+            fut_map = {pool.submit(_enrich_live_train_status, tno): tno for tno in to_enrich}
             for fut in as_completed(fut_map):
                 tno = fut_map[fut]
                 try:
@@ -2310,20 +2311,20 @@ def _live_trains_from_hubs(hub_codes, limit=50, enrich=True):
 @route_bp.route('/trains/live', methods=['GET'])
 def get_live_trains():
     """
-    Live India train map — 50 real trains spread across all India hubs (default),
-    enriched with real NTES corridor positions and full station boards.
-    Query: hubs=NDLS,CSTM,... (optional), limit=50 (optional, max 80), enrich=1|0
+    Live India train map — 120 real trains spread across 35 India hubs (default),
+    with parallel NTES corridor enrichment and full station boards.
+    Query: hubs=NDLS,CSTM,... (optional), limit=120 (optional, max 250), enrich=1|0
     """
     raw_hubs = request.args.get('hubs', '').strip()
     if raw_hubs:
-        hubs = [h.strip().upper() for h in raw_hubs.split(',') if h.strip()][:35]
+        hubs = [h.strip().upper() for h in raw_hubs.split(',') if h.strip()][:40]
     else:
         hubs = list(DEFAULT_TRAIN_HUBS)
 
     try:
-        limit = max(10, min(int(request.args.get('limit', '50')), 80))
+        limit = max(10, min(int(request.args.get('limit', '120')), 250))
     except (TypeError, ValueError):
-        limit = 50
+        limit = 120
     enrich = request.args.get('enrich', '1').strip() != '0'
 
     cache_key = f"trains-live:{','.join(hubs)}:{limit}:{int(enrich)}"
@@ -2331,7 +2332,7 @@ def get_live_trains():
     if cached and time.time() - cached['ts'] < LIVE_TRAINS_CACHE_TTL:
         return jsonify(cached['data']), 200
 
-    payload = _live_trains_from_hubs(hubs, limit=limit, enrich=enrich)
+    payload = _live_trains_from_hubs(hubs, limit=limit, enrich=enrich, enrich_limit=min(60, limit))
     if not payload['trains'] and payload.get('hubErrors'):
         return jsonify({
             'error': 'Could not load live trains from hubs',
