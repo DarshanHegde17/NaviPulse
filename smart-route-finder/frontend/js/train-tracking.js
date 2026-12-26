@@ -10,7 +10,7 @@
         india: {
             center: [22.5, 79],
             zoom: 4.6,
-            hubs: 'NDLS,CSTM,HWH,MAS,SBC,SC,ADI,PUNE,LKO,JP,CNB,PNBE,BBS,BPL,NGP,ERS,BZA,MYS,GHY,ASR',
+            hubs: 'NDLS,JAT,ASR,LKO,CNB,JP,GKP,ADI,BCT,CSTM,PUNE,ST,BPL,NGP,JBP,INDB,HWH,SDAH,PNBE,BBS,RNC,GHY,SC,BZA,VSKP,MAS,SBC,MYS,ERS,TVC',
         },
         north: {
             center: [28.6, 77.2],
@@ -101,16 +101,24 @@
         }, 1000);
     }
 
-    function createTrainElement(selected) {
+    function createTrainElement(t, selected) {
         const wrap = document.createElement('div');
-        const cls = selected ? 'train-icon selected' : 'train-icon';
+        const delayed = (t.status || '').toLowerCase().includes('delay') || (t.delayMin || 0) > 0;
+        const cls = [
+            'train-icon',
+            delayed ? 'delayed' : '',
+            selected ? 'selected' : '',
+        ].filter(Boolean).join(' ');
         wrap.innerHTML = `<div class="${cls}" style="cursor:pointer;">${TRAIN_SVG}</div>`;
         return wrap;
     }
 
-    function setMarkerSelected(marker, selected) {
+    function setMarkerSelected(marker, t, selected) {
         const inner = marker.getElement()?.querySelector('.train-icon');
-        if (inner) inner.classList.toggle('selected', Boolean(selected));
+        if (!inner) return;
+        const delayed = (t.status || '').toLowerCase().includes('delay') || (t.delayMin || 0) > 0;
+        inner.classList.toggle('delayed', delayed);
+        inner.classList.toggle('selected', Boolean(selected));
     }
 
     function stationRouteLabel(t) {
@@ -279,7 +287,7 @@
         let marker = markerByNo.get(key);
         const selected = key === selectedNo;
         if (!marker) {
-            const el = createTrainElement(selected);
+            const el = createTrainElement(t, selected);
             el.addEventListener('click', (e) => {
                 e.stopPropagation();
                 selectTrain(t.trainNo);
@@ -287,10 +295,13 @@
             marker = new maplibregl.Marker({ element: el, anchor: 'center' })
                 .setLngLat([t.lng, t.lat])
                 .addTo(map);
-            mapCtrl.bindHoverTip(marker, `${t.trainNo} · ${t.name || 'Train'}`);
+            const tip = t.nextStation && t.nextStation !== '—'
+                ? `${t.trainNo} · ${t.name || 'Train'} (${t.lastStation} → ${t.nextStation} · ${t.status || 'On Time'})`
+                : `${t.trainNo} · ${t.name || 'Train'} (${t.status || 'On Time'})`;
+            mapCtrl.bindHoverTip(marker, tip);
             markerByNo.set(key, marker);
         } else {
-            setMarkerSelected(marker, selected);
+            setMarkerSelected(marker, t, selected);
         }
         syncDisplayTarget(key, t);
         return marker;
@@ -563,7 +574,7 @@
 
         const hubs = REGIONS[currentRegion]?.hubs || REGIONS.india.hubs;
         try {
-            const data = await API.getLiveTrains(hubs);
+            const data = await API.getLiveTrains(hubs, 50, true);
             const trains = data.trains || [];
             trainsByNo = new Map(trains.map((t) => [String(t.trainNo), t]));
             stationBoardsByCode = new Map((data.stationBoards || []).map((sb) => [sb.code, sb]));
@@ -571,7 +582,7 @@
             renderMarkers(trains);
             renderStationHubMarkers(data.stationBoards || []);
             updateStats(trains, data.hubs, data.time);
-            setLiveStatus('ok', `Live · ${trains.length} trains · ${(data.hubs || []).length} hubs`);
+            setLiveStatus('ok', `Live · ${trains.length} India trains · ${(data.hubs || []).length} hubs`);
             resetCountdown();
 
             if (selectedNo && /^\d{4,5}$/.test(selectedNo)) {

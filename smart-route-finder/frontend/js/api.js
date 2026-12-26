@@ -124,9 +124,11 @@ class API {
         return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.FLIGHTS_LIVE}?${qs}`);
     }
 
-    static async getLiveTrains(hubs = '') {
+    static async getLiveTrains(hubs = '', limit = 50, enrich = true) {
         const qs = new URLSearchParams();
         if (hubs) qs.set('hubs', hubs);
+        if (limit != null) qs.set('limit', String(limit));
+        qs.set('enrich', enrich ? '1' : '0');
         return this.request(`${API_CONFIG.ENDPOINTS.ROUTES.TRAINS_LIVE}?${qs}`);
     }
 

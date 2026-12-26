@@ -135,7 +135,7 @@
             const [summary, flightsData, trainsData] = await Promise.all([
                 API.getLiveSummary().catch(() => null),
                 API.getLiveFlights(INDIA).catch(() => ({ flights: [] })),
-                API.getLiveTrains(TRAIN_HUBS).catch(() => ({ trains: [] })),
+                API.getLiveTrains(TRAIN_HUBS, 30, false).catch(() => ({ trains: [] })),
             ]);
 
             const flights = flightsData.flights || [];

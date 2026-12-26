@@ -1,5 +1,6 @@
 from flask import Blueprint, Response, request, jsonify
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import math
@@ -1746,11 +1747,13 @@ def get_railway_station_trains():
 
 LIVE_TRAINS_CACHE_TTL = 55
 
-# Expanded 20-hub India grid for "Where is My Train" live radar & station boards
+# Geographically spread 28-hub India grid covering North, South, East, West, Central & NE
 DEFAULT_TRAIN_HUBS = [
-    'NDLS', 'CSTM', 'HWH', 'MAS', 'SBC', 'SC', 'ADI', 'PUNE',
-    'LKO', 'JP', 'CNB', 'PNBE', 'BBS', 'BPL', 'NGP', 'ERS',
-    'BZA', 'MYS', 'GHY', 'ASR',
+    'NDLS', 'JAT', 'ASR', 'LKO', 'CNB', 'JP', 'GKP',
+    'ADI', 'BCT', 'CSTM', 'PUNE', 'ST',
+    'BPL', 'NGP', 'JBP', 'INDB',
+    'HWH', 'SDAH', 'PNBE', 'BBS', 'RNC', 'GHY',
+    'SC', 'BZA', 'VSKP', 'MAS', 'SBC', 'MYS', 'ERS', 'TVC',
 ]
 
 
@@ -1914,6 +1917,48 @@ def _extract_ntes_route_stops(raw, last_code, next_code):
     return stops, polyline
 
 
+def _parse_hhmm_minutes(time_str):
+    text = str(time_str or '').strip()
+    m = re.match(r'^(\d{1,2}):(\d{2})', text)
+    if not m:
+        return None
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if 0 <= hh <= 23 and 0 <= mm <= 59:
+        return hh * 60 + mm
+    return None
+
+
+def _compute_segment_progress(route_stops, last_code, next_code):
+    """Estimate fraction between lastStation and nextStation using real IST clock + ETA/ETD."""
+    if not route_stops or not last_code or not next_code or last_code == next_code:
+        return 0.45
+
+    last_stop = next((s for s in route_stops if s.get('code') == last_code), None)
+    next_stop = next((s for s in route_stops if s.get('code') == next_code), None)
+    if not last_stop or not next_stop:
+        return 0.45
+
+    dep_min = _parse_hhmm_minutes(last_stop.get('etd') or last_stop.get('std'))
+    arr_min = _parse_hhmm_minutes(next_stop.get('eta') or next_stop.get('sta'))
+    if dep_min is None or arr_min is None:
+        return 0.45
+
+    ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    now_min = ist_now.hour * 60 + ist_now.minute
+
+    if arr_min < dep_min:
+        arr_min += 1440
+        if now_min < dep_min - 360:
+            now_min += 1440
+
+    span = arr_min - dep_min
+    if span <= 0:
+        return 0.45
+
+    ratio = (now_min - dep_min) / span
+    return round(max(0.08, min(0.92, ratio)), 3)
+
+
 def _parse_ntes_live_track(data, train_no, schedule_raw=None):
     """Map NTES live_status payload → train map object with coordinates + full route timeline."""
     if not isinstance(data, dict):
@@ -1932,6 +1977,11 @@ def _parse_ntes_live_track(data, train_no, schedule_raw=None):
     if lat is None:
         return None
 
+    route_stops, route_polyline = _extract_ntes_route_stops(data, last_code, next_code)
+    if not route_stops and schedule_raw:
+        route_stops, route_polyline = _extract_ntes_route_stops(schedule_raw, last_code, next_code)
+
+    progress = _compute_segment_progress(route_stops, last_code, next_code)
     next_lat, next_lng, next_name = _station_coords(next_code)
     segment = _apply_train_segment_position(
         lat,
@@ -1941,6 +1991,7 @@ def _parse_ntes_live_track(data, train_no, schedule_raw=None):
         next_code,
         last_code,
         train_no,
+        segment_progress=progress,
     )
     lat = segment['lat']
     lng = segment['lng']
@@ -1955,10 +2006,6 @@ def _parse_ntes_live_track(data, train_no, schedule_raw=None):
         status_label = f'Delayed {delay_min}m'
     else:
         status_label = 'On Time'
-
-    route_stops, route_polyline = _extract_ntes_route_stops(data, last_code, next_code)
-    if not route_stops and schedule_raw:
-        route_stops, route_polyline = _extract_ntes_route_stops(schedule_raw, last_code, next_code)
 
     return {
         'trainNo': str(data.get('TN') or train_no),
@@ -2124,16 +2171,35 @@ def _fetch_single_hub_board(code):
     return code, lat, lng, station_name, board
 
 
-def _live_trains_from_hubs(hub_codes):
-    """Aggregate live station boards onto a map in parallel using station lat/lng."""
+def _enrich_live_train_status(train_no):
+    """Fetch live corridor status (cached 50s) for one train during full-India 50-train load."""
+    date_str = _ntes_date_today()
+    cache_key = f'train-track:{train_no}:{date_str}'
+    cached = _api_cache.get(cache_key)
+    if cached and time.time() - cached['ts'] < 50:
+        return cached['data']
+
+    payload, _ = _fetch_ntes_track_train(train_no, date_str)
+    if payload:
+        _api_cache[cache_key] = {'ts': time.time(), 'data': payload}
+    return payload
+
+
+def _live_trains_from_hubs(hub_codes, limit=50, enrich=True):
+    """
+    Aggregate live station boards across India in parallel, pick up to `limit` (50)
+    geographically spread unique trains round-robin, and enrich them with real
+    last->next station corridor tracking.
+    """
     trains_by_no = {}
     station_boards = []
+    hub_queues = []
     hubs_ok = []
     errors = []
 
     cleaned = [c.strip().upper() for c in hub_codes if c and c.strip()]
     results_by_code = {}
-    with ThreadPoolExecutor(max_workers=min(10, max(1, len(cleaned)))) as pool:
+    with ThreadPoolExecutor(max_workers=min(12, max(1, len(cleaned)))) as pool:
         futures = {pool.submit(_fetch_single_hub_board, code): code for code in cleaned}
         for fut in as_completed(futures):
             code = futures[fut]
@@ -2160,44 +2226,83 @@ def _live_trains_from_hubs(hub_codes):
             'trains': station_trains[:40],
         })
 
+        per_hub_items = []
         for item in station_trains:
             train_no = str(item.get('trainNo') or '').strip()
             if not train_no or train_no == '—':
                 continue
-            if train_no in trains_by_no:
-                continue
-            tlat, tlng = _jitter_coords(lat, lng, train_no)
-            trains_by_no[train_no] = {
-                'trainNo': train_no,
-                'name': item.get('name') or '—',
-                'status': item.get('status') or '—',
-                'statusNote': f"At / near {station_name or code}",
-                'delayMin': 0,
-                'lastStation': code,
-                'lastStationName': station_name or code,
-                'nextStation': item.get('destination') or '—',
-                'nextStationName': item.get('destination') or '—',
-                'source': item.get('source') or '—',
-                'destination': item.get('destination') or '—',
-                'sourceName': item.get('source') or '—',
-                'destinationName': item.get('destination') or '—',
-                'platform': item.get('platform') or '—',
-                'dep': item.get('dep') or '—',
-                'arr': item.get('arr') or '—',
-                'lat': tlat,
-                'lng': tlng,
-                'hub': code,
-                'sourceApi': board.get('source') or 'station-board',
-            }
+            per_hub_items.append((code, lat, lng, station_name, board.get('source') or 'station-board', item))
+        if per_hub_items:
+            hub_queues.append(per_hub_items)
 
+    # Round-robin across all Indian hubs so the 50 trains cover every region of India
+    picked_nos = []
+    picked_set = set()
+    idx = 0
+    while len(picked_nos) < limit:
+        added_this_round = False
+        for queue in hub_queues:
+            if idx >= len(queue):
+                continue
+            code, lat, lng, station_name, src_api, item = queue[idx]
+            train_no = str(item.get('trainNo') or '').strip()
+            if train_no and train_no not in picked_set:
+                picked_set.add(train_no)
+                picked_nos.append(train_no)
+                tlat, tlng = _jitter_coords(lat, lng, train_no)
+                trains_by_no[train_no] = {
+                    'trainNo': train_no,
+                    'name': item.get('name') or '—',
+                    'status': item.get('status') or '—',
+                    'statusNote': f"At / near {station_name or code}",
+                    'delayMin': 0,
+                    'lastStation': code,
+                    'lastStationName': station_name or code,
+                    'nextStation': item.get('destination') or '—',
+                    'nextStationName': item.get('destination') or '—',
+                    'source': item.get('source') or '—',
+                    'destination': item.get('destination') or '—',
+                    'sourceName': item.get('source') or '—',
+                    'destinationName': item.get('destination') or '—',
+                    'platform': item.get('platform') or '—',
+                    'dep': item.get('dep') or '—',
+                    'arr': item.get('arr') or '—',
+                    'lat': tlat,
+                    'lng': tlng,
+                    'hub': code,
+                    'sourceApi': src_api,
+                }
+                added_this_round = True
+                if len(picked_nos) >= limit:
+                    break
+        if not added_this_round:
+            break
+        idx += 1
+
+    enriched_count = 0
+    if enrich and picked_nos:
+        with ThreadPoolExecutor(max_workers=min(16, len(picked_nos))) as pool:
+            fut_map = {pool.submit(_enrich_live_train_status, tno): tno for tno in picked_nos}
+            for fut in as_completed(fut_map):
+                tno = fut_map[fut]
+                try:
+                    live_info = fut.result()
+                    if live_info and tno in trains_by_no:
+                        trains_by_no[tno] = {**trains_by_no[tno], **live_info}
+                        enriched_count += 1
+                except Exception:
+                    pass
+
+    ordered_trains = [trains_by_no[tno] for tno in picked_nos if tno in trains_by_no]
     return {
-        'trains': list(trains_by_no.values()),
-        'count': len(trains_by_no),
+        'trains': ordered_trains,
+        'count': len(ordered_trains),
+        'enrichedCount': enriched_count,
         'stationBoards': station_boards,
         'hubs': hubs_ok,
         'hubErrors': errors[:8],
-        'note': 'Live station-based positions & boards (updates every 1 min).',
-        'source': 'ntes-station-boards',
+        'note': f'{len(ordered_trains)} live Indian Railways trains across {len(hubs_ok)} hubs (1-min updates).',
+        'source': 'ntes-india-live',
         'time': int(time.time()),
     }
 
@@ -2205,22 +2310,28 @@ def _live_trains_from_hubs(hub_codes):
 @route_bp.route('/trains/live', methods=['GET'])
 def get_live_trains():
     """
-    Live India train map (FR24-style).
-    Aggregates live boards at major hubs and places trains at station coordinates.
-    Query: hubs=NDLS,CSTM,HWH (optional)
+    Live India train map — 50 real trains spread across all India hubs (default),
+    enriched with real NTES corridor positions and full station boards.
+    Query: hubs=NDLS,CSTM,... (optional), limit=50 (optional, max 80), enrich=1|0
     """
     raw_hubs = request.args.get('hubs', '').strip()
     if raw_hubs:
-        hubs = [h.strip().upper() for h in raw_hubs.split(',') if h.strip()][:20]
+        hubs = [h.strip().upper() for h in raw_hubs.split(',') if h.strip()][:35]
     else:
         hubs = list(DEFAULT_TRAIN_HUBS)
 
-    cache_key = f"trains-live:{','.join(hubs)}"
+    try:
+        limit = max(10, min(int(request.args.get('limit', '50')), 80))
+    except (TypeError, ValueError):
+        limit = 50
+    enrich = request.args.get('enrich', '1').strip() != '0'
+
+    cache_key = f"trains-live:{','.join(hubs)}:{limit}:{int(enrich)}"
     cached = _api_cache.get(cache_key)
     if cached and time.time() - cached['ts'] < LIVE_TRAINS_CACHE_TTL:
         return jsonify(cached['data']), 200
 
-    payload = _live_trains_from_hubs(hubs)
+    payload = _live_trains_from_hubs(hubs, limit=limit, enrich=enrich)
     if not payload['trains'] and payload.get('hubErrors'):
         return jsonify({
             'error': 'Could not load live trains from hubs',
