@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, Response, request, jsonify
 import hashlib
 import hmac
 import math
@@ -2103,3 +2103,42 @@ def track_live_train():
 
     _api_cache[cache_key] = {'ts': time.time(), 'data': payload}
     return jsonify(payload), 200
+
+
+_tile_session = requests.Session()
+_ALLOWED_GOOGLE_LYRS = {'m', 'y', 's', 'h', 'p'}
+
+
+@route_bp.route('/tiles/google/<lyrs>/<int:z>/<int:x>/<int:y>', methods=['GET'])
+def proxy_google_tile(lyrs, z, x, y):
+    """Proxy Google Map / Hybrid tiles with CORS headers for MapLibre WebGL."""
+    if lyrs not in _ALLOWED_GOOGLE_LYRS or z < 0 or z > 21:
+        return jsonify({'error': 'Invalid tile request'}), 400
+
+    sub = f'mt{(x + y) % 4}'
+    candidates = [f'https://{sub}.google.com/vt/lyrs={lyrs}&x={x}&y={y}&z={z}']
+    if lyrs == 'm':
+        candidates.append(f'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png')
+
+    for tile_url in candidates:
+        try:
+            upstream = _tile_session.get(
+                tile_url,
+                headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'},
+                timeout=8,
+            )
+            if upstream.status_code != 200 or not upstream.content:
+                continue
+
+            resp = Response(
+                upstream.content,
+                status=200,
+                mimetype=upstream.headers.get('Content-Type', 'image/png'),
+            )
+            resp.headers['Access-Control-Allow-Origin'] = '*'
+            resp.headers['Cache-Control'] = 'public, max-age=86400'
+            return resp
+        except requests.RequestException:
+            continue
+
+    return Response(status=502)

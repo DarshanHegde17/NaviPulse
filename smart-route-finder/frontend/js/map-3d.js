@@ -13,61 +13,40 @@ const NaviMap3D = (function () {
         light: 'https://tiles.openfreemap.org/styles/liberty',
     };
 
-    const GOOGLE_STYLE = {
-        version: 8,
-        name: 'Google Maps Roadmap',
-        sources: {
-            'google-roadmap': {
-                type: 'raster',
-                tiles: [
-                    'https://mt0.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-                    'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-                    'https://mt2.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-                    'https://mt3.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-                ],
-                tileSize: 256,
-                maxzoom: 20,
-                attribution: 'Map data &copy; Google',
-            },
-        },
-        layers: [
-            {
-                id: 'google-roadmap-layer',
-                type: 'raster',
-                source: 'google-roadmap',
-                minzoom: 0,
-                maxzoom: 20,
-            },
-        ],
-    };
+    function getTileProxyBase() {
+        if (typeof API_CONFIG !== 'undefined' && API_CONFIG.BASE_URL) {
+            return API_CONFIG.BASE_URL.replace(/\/+$/, '');
+        }
+        return 'http://127.0.0.1:5050/api';
+    }
 
-    const GOOGLE_HYBRID_STYLE = {
-        version: 8,
-        name: 'Google Maps Hybrid',
-        sources: {
-            'google-hybrid': {
-                type: 'raster',
-                tiles: [
-                    'https://mt0.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-                    'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-                    'https://mt2.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-                    'https://mt3.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-                ],
-                tileSize: 256,
-                maxzoom: 20,
-                attribution: 'Map data &copy; Google',
+    function buildGoogleStyle(lyrs, name) {
+        const apiBase = getTileProxyBase();
+        return {
+            version: 8,
+            name,
+            sources: {
+                [`google-${lyrs}`]: {
+                    type: 'raster',
+                    tiles: [
+                        `${apiBase}/routes/tiles/google/${lyrs}/{z}/{x}/{y}`,
+                    ],
+                    tileSize: 256,
+                    maxzoom: 20,
+                    attribution: 'Map data &copy; Google',
+                },
             },
-        },
-        layers: [
-            {
-                id: 'google-hybrid-layer',
-                type: 'raster',
-                source: 'google-hybrid',
-                minzoom: 0,
-                maxzoom: 20,
-            },
-        ],
-    };
+            layers: [
+                {
+                    id: `google-${lyrs}-layer`,
+                    type: 'raster',
+                    source: `google-${lyrs}`,
+                    minzoom: 0,
+                    maxzoom: 20,
+                },
+            ],
+        };
+    }
 
     const SATELLITE_STYLE = {
         version: 8,
@@ -270,8 +249,8 @@ const NaviMap3D = (function () {
     }
 
     function resolveStyle(basemap, theme) {
-        if (basemap === 'google') return JSON.parse(JSON.stringify(GOOGLE_STYLE));
-        if (basemap === 'hybrid') return JSON.parse(JSON.stringify(GOOGLE_HYBRID_STYLE));
+        if (basemap === 'google') return buildGoogleStyle('m', 'Google Maps Roadmap');
+        if (basemap === 'hybrid') return buildGoogleStyle('y', 'Google Maps Hybrid');
         if (basemap === 'satellite') return JSON.parse(JSON.stringify(SATELLITE_STYLE));
         return theme === 'light' ? STYLES.light : STYLES.dark;
     }

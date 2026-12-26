@@ -16,7 +16,7 @@ import urllib.request
 ROOT_DIR = Path(__file__).resolve().parent
 BACKEND_DIR = ROOT_DIR / "smart-route-finder" / "backend"
 FRONTEND_DIR = ROOT_DIR / "smart-route-finder" / "frontend"
-BACKEND_PORT = 5000
+BACKEND_PORT = 5050
 FRONTEND_PORT = 8000
 MONGO_PORT = 27017
 

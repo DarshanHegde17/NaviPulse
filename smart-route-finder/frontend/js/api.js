@@ -24,13 +24,15 @@ class API {
             try {
                 data = rawText ? JSON.parse(rawText) : {};
             } catch (_) {
-                if (url.includes('://localhost:5000/')) {
-                    const ipv4Url = url.replace('://localhost:5000/', '://127.0.0.1:5000/');
-                    response = await fetch(ipv4Url, config);
+                if (url.includes('://localhost:5000/') || url.includes('://127.0.0.1:5000/')) {
+                    const fallbackUrl = url
+                        .replace('://localhost:5000/', '://127.0.0.1:5050/')
+                        .replace('://127.0.0.1:5000/', '://127.0.0.1:5050/');
+                    response = await fetch(fallbackUrl, config);
                     rawText = await response.text();
                     data = rawText ? JSON.parse(rawText) : {};
                 } else {
-                    throw new Error('Backend API did not return JSON. Ensure NaviPulse Flask backend is running on 127.0.0.1:5000.');
+                    throw new Error('Backend API did not return JSON. Ensure NaviPulse Flask backend is running on 127.0.0.1:5050.');
                 }
             }
             

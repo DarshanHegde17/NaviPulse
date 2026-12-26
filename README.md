@@ -413,7 +413,7 @@ For issues and questions:
 ## ▶️ Quick Run Commands (Windows PowerShell)
 
 ### ⚡ One Command to Run the Full Project (Recommended)
-Run from `d:\NaviPulse` (starts Backend API on `http://127.0.0.1:5000` + Frontend on `http://localhost:8000` together):
+Run from `d:\NaviPulse` (starts Backend API on `http://127.0.0.1:5050` + Frontend on `http://localhost:8000` together):
 ```powershell
 python d:\NaviPulse\run.py
 ```
@@ -424,7 +424,7 @@ python d:\NaviPulse\run.py
 mongod
 ```
 
-### 2. Start the Backend API (`http://localhost:5000`)
+### 2. Start the Backend API (`http://127.0.0.1:5050`)
 Open **Terminal 1** in `d:\NaviPulse`:
 ```powershell
 cd d:\NaviPulse\smart-route-finder\backend
